@@ -169,9 +169,9 @@ export default function App() {
       return 'Waiting for location...';
     }
     if (openOnly && openBars.length === 0) {
-      return `No confirmed open bars within ${(searchRadiusMeters / 1000).toFixed(1)} km (${bars.length} venues checked)`;
+      return `No confirmed open beer bars within ${(searchRadiusMeters / 1000).toFixed(1)} km (${bars.length} venues checked)`;
     }
-    return `No bars or pubs found within ${(searchRadiusMeters / 1000).toFixed(1)} km`;
+    return `No beer bars or pubs found within ${(searchRadiusMeters / 1000).toFixed(1)} km`;
   }, [
     fetchError,
     coords,

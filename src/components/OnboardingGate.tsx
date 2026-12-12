@@ -42,10 +42,11 @@ export function OnboardingGate({
         </div>
 
         <h1 className="text-2xl font-semibold tracking-tight text-[#f4f4f2]">
-          Find the closest open bar
+          Find the closest open beer bar
         </h1>
         <p className="mt-2.5 text-sm leading-relaxed text-zinc-400">
-          Real-time compass navigation powered by live GPS and OpenStreetMap hours.
+          Real-time compass navigation to nearby pubs, beer bars, and taprooms using live
+          GPS and OpenStreetMap hours.
         </p>
 
         {compassDenied && (

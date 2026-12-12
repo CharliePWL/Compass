@@ -45,11 +45,124 @@ interface OverpassResponse {
 interface QLeverBinding {
   osm?: { value: string };
   name?: { value: string };
+  altName?: { value: string };
+  website?: { value: string };
   amenity?: { value: string };
   oh?: { value: string };
   street?: { value: string };
   housenumber?: { value: string };
+  barTag?: { value: string };
+  cuisine?: { value: string };
+  drinkBeer?: { value: string };
+  drinkCraftBeer?: { value: string };
+  drinkDraftBeer?: { value: string };
+  drinkWine?: { value: string };
+  brewery?: { value: string };
+  microbrewery?: { value: string };
   wkt?: { value: string };
+}
+
+interface BeerCheckInput {
+  amenity: string;
+  name?: string;
+  altName?: string;
+  website?: string;
+  barTag?: string;
+  cuisine?: string;
+  drinkBeer?: string;
+  drinkCraftBeer?: string;
+  drinkDraftBeer?: string;
+  drinkDraughtBeer?: string;
+  drinkWine?: string;
+  brewery?: string;
+  microbrewery?: string;
+  realAle?: string;
+  cask?: string;
+}
+
+const NON_BEER_VENUE_RE =
+  /\b(wine\s*bar|wine\s*house|wine\s*room|wine\s*cellar|wine\s*shop|wines|wine|vinbar|vinbaren|vinbix|vincaf[eé]|vinotek|vinbodega|vinhus|enoteca|weinbar|weinstube|bar\s*[àa]\s*vin|vino|champagne\s*bar|sake\s*bar|juice\s*bar|espresso\s*bar|coffee\s*bar|kaffebar|milk\s*bar|salad\s*bar|sushi\s*bar|hookah|shisha)\b|\bvin\s*&|\bog\s+vin\b|vinbar|vincaf[eé]/i;
+
+const EXPLICIT_BEER_RE =
+  /\b(beer|bier|øl|oel|pub|brew|brewery|brewpub|taproom|taphouse|ale|stout|lager|ipa|pilsner|bodega|værtshus|kro)\b|ølbar|ølsnedker|beerbar/i;
+
+const POSITIVE_BEER_VALUES = new Set([
+  'yes',
+  'designated',
+  'served',
+  'draught',
+  'draft',
+  'tap',
+  'craft',
+  'bottled',
+]);
+
+const NON_BEER_BAR_TYPES = new Set([
+  'wine',
+  'champagne',
+  'hookah',
+  'shisha',
+  'juice',
+  'milk',
+  'oxygen',
+  'tea',
+  'coffee',
+]);
+
+const WINE_ONLY_VALUES = new Set(['yes', 'designated', 'only', 'served']);
+
+function isTruthyTag(val: string | undefined): boolean {
+  return Boolean(val && val.toLowerCase() !== 'no');
+}
+
+export function isBeerVenue(input: BeerCheckInput): boolean {
+  if (input.drinkBeer?.toLowerCase() === 'no') {
+    return false;
+  }
+
+  const hasExplicitBeer =
+    isTruthyTag(input.brewery) ||
+    isTruthyTag(input.microbrewery) ||
+    isTruthyTag(input.realAle) ||
+    isTruthyTag(input.cask) ||
+    POSITIVE_BEER_VALUES.has((input.drinkBeer ?? '').toLowerCase()) ||
+    POSITIVE_BEER_VALUES.has((input.drinkCraftBeer ?? '').toLowerCase()) ||
+    POSITIVE_BEER_VALUES.has((input.drinkDraftBeer ?? '').toLowerCase()) ||
+    POSITIVE_BEER_VALUES.has((input.drinkDraughtBeer ?? '').toLowerCase());
+
+  if (input.amenity === 'pub' || input.amenity === 'biergarten') {
+    return true;
+  }
+
+  if (hasExplicitBeer) {
+    return true;
+  }
+
+  if (NON_BEER_BAR_TYPES.has((input.barTag ?? '').toLowerCase())) {
+    return false;
+  }
+
+  const cuisineLower = (input.cuisine ?? '').toLowerCase();
+  if (cuisineLower.includes('wine') && !cuisineLower.includes('beer')) {
+    return false;
+  }
+
+  if (WINE_ONLY_VALUES.has((input.drinkWine ?? '').toLowerCase())) {
+    return false;
+  }
+
+  const searchText = [input.name, input.altName, input.website]
+    .filter(Boolean)
+    .join(' ');
+  if (
+    searchText &&
+    NON_BEER_VENUE_RE.test(searchText) &&
+    !EXPLICIT_BEER_RE.test(searchText)
+  ) {
+    return false;
+  }
+
+  return true;
 }
 
 interface QLeverResponse {
@@ -118,8 +231,10 @@ function buildOverpassQuery(lat: number, lon: number, radiusMeters: number): str
 (
   node["amenity"="bar"](around:${r},${lat},${lon});
   node["amenity"="pub"](around:${r},${lat},${lon});
+  node["amenity"="biergarten"](around:${r},${lat},${lon});
   way["amenity"="bar"](around:${r},${lat},${lon});
   way["amenity"="pub"](around:${r},${lat},${lon});
+  way["amenity"="biergarten"](around:${r},${lat},${lon});
 );
 out center tags;
 `.trim();
@@ -132,15 +247,25 @@ function buildQLeverQuery(lat: number, lon: number, radiusMeters: number): strin
 PREFIX osmkey: <https://www.openstreetmap.org/wiki/Key:>
 PREFIX geo: <http://www.opengis.net/ont/geosparql#>
 PREFIX geof: <http://www.opengis.net/def/function/geosparql/>
-SELECT ?osm ?name ?amenity ?oh ?street ?housenumber ?wkt WHERE {
+SELECT ?osm ?name ?altName ?website ?amenity ?oh ?street ?housenumber ?barTag ?cuisine ?drinkBeer ?drinkCraftBeer ?drinkDraftBeer ?drinkWine ?brewery ?microbrewery ?wkt WHERE {
   ?osm osmkey:amenity ?amenity .
-  VALUES ?amenity { "bar" "pub" }
+  VALUES ?amenity { "bar" "pub" "biergarten" }
   ?osm geo:hasGeometry/geo:asWKT ?wkt .
   FILTER(geof:distance(?wkt, "POINT(${lon} ${lat})"^^geo:wktLiteral) <= ${radiusKm})
   OPTIONAL { ?osm osmkey:name ?name . }
+  OPTIONAL { ?osm osmkey:alt_name ?altName . }
+  OPTIONAL { ?osm osmkey:website ?website . }
   OPTIONAL { ?osm osmkey:opening_hours ?oh . }
   OPTIONAL { ?osm osmkey:addr:street ?street . }
   OPTIONAL { ?osm osmkey:addr:housenumber ?housenumber . }
+  OPTIONAL { ?osm osmkey:bar ?barTag . }
+  OPTIONAL { ?osm osmkey:cuisine ?cuisine . }
+  OPTIONAL { ?osm <https://www.openstreetmap.org/wiki/Key:drink:beer> ?drinkBeer . }
+  OPTIONAL { ?osm <https://www.openstreetmap.org/wiki/Key:drink:craft_beer> ?drinkCraftBeer . }
+  OPTIONAL { ?osm <https://www.openstreetmap.org/wiki/Key:drink:draft_beer> ?drinkDraftBeer . }
+  OPTIONAL { ?osm <https://www.openstreetmap.org/wiki/Key:drink:wine> ?drinkWine . }
+  OPTIONAL { ?osm osmkey:brewery ?brewery . }
+  OPTIONAL { ?osm osmkey:microbrewery ?microbrewery . }
 }
 LIMIT ${limit}
 `.trim();
@@ -241,12 +366,40 @@ async function fetchFromOverpassEndpoint(
       if (typeof elLat !== 'number' || typeof elLon !== 'number') continue;
       const tags = el.tags ?? {};
       const amenity = tags.amenity ?? 'bar';
+      const name =
+        tags.name?.trim() ||
+        tags['name:en']?.trim() ||
+        (amenity === 'pub'
+          ? 'Unnamed Pub'
+          : amenity === 'biergarten'
+            ? 'Unnamed Biergarten'
+            : 'Unnamed Bar');
+
+      if (
+        !isBeerVenue({
+          amenity,
+          name: tags.name,
+          altName: tags.alt_name,
+          website: tags.website ?? tags['contact:website'],
+          barTag: tags.bar,
+          cuisine: tags.cuisine,
+          drinkBeer: tags['drink:beer'],
+          drinkCraftBeer: tags['drink:craft_beer'],
+          drinkDraftBeer: tags['drink:draft_beer'],
+          drinkDraughtBeer: tags['drink:draught_beer'],
+          drinkWine: tags['drink:wine'],
+          brewery: tags.brewery,
+          microbrewery: tags.microbrewery,
+          realAle: tags.real_ale,
+          cask: tags.cask,
+        })
+      ) {
+        continue;
+      }
+
       records.push({
         id: `${el.type}:${el.id}`,
-        name:
-          tags.name?.trim() ||
-          tags['name:en']?.trim() ||
-          (amenity === 'pub' ? 'Unnamed Pub' : 'Unnamed Bar'),
+        name,
         amenity,
         lat: elLat,
         lon: elLon,
@@ -300,12 +453,35 @@ async function fetchFromQLever(
       if (!coords) continue;
 
       const amenity = row.amenity?.value ?? 'bar';
+      if (
+        !isBeerVenue({
+          amenity,
+          name: row.name?.value,
+          altName: row.altName?.value,
+          website: row.website?.value,
+          barTag: row.barTag?.value,
+          cuisine: row.cuisine?.value,
+          drinkBeer: row.drinkBeer?.value,
+          drinkCraftBeer: row.drinkCraftBeer?.value,
+          drinkDraftBeer: row.drinkDraftBeer?.value,
+          drinkWine: row.drinkWine?.value,
+          brewery: row.brewery?.value,
+          microbrewery: row.microbrewery?.value,
+        })
+      ) {
+        continue;
+      }
+
       const idParts = osmUri.split('/').slice(-2).join(':');
       records.push({
         id: idParts || osmUri,
         name:
           row.name?.value?.trim() ||
-          (amenity === 'pub' ? 'Unnamed Pub' : 'Unnamed Bar'),
+          (amenity === 'pub'
+            ? 'Unnamed Pub'
+            : amenity === 'biergarten'
+              ? 'Unnamed Biergarten'
+              : 'Unnamed Bar'),
         amenity,
         lat: coords.lat,
         lon: coords.lon,
