@@ -14,9 +14,9 @@ export default defineConfig({
       manifest: {
         name: 'Bar Compass',
         short_name: 'Bar Compass',
-        description: 'Real-time nightlife compass pointing to the closest open bar or pub.',
-        theme_color: '#0d0e11',
-        background_color: '#0d0e11',
+        description: 'Real-time utilitarian compass pointing to the closest open bar, club, or drink.',
+        theme_color: '#F3F3F1',
+        background_color: '#F3F3F1',
         display: 'standalone',
         orientation: 'portrait',
         scope: '/Compass/',

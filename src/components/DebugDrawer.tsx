@@ -1,9 +1,9 @@
 import { useEffect, useState } from 'react';
 import { X } from 'lucide-react';
 import { DEMO_PRESETS } from '../constants/presets';
+import type { CompassSource } from '../hooks/useCompass';
 import type { BarPlace, Coordinates } from '../types';
 import { normalizeDegrees } from '../utils/geo';
-import type { CompassSource } from '../hooks/useCompass';
 
 interface DebugDrawerProps {
   open: boolean;
@@ -20,7 +20,24 @@ interface DebugDrawerProps {
   targetBar: BarPlace | null;
   searchRadiusMeters: number;
   totalFetched: number;
+  categoryCount: number;
   openCount: number;
+  lastCheckedAt: number | null;
+  lastFetchedAt: number | null;
+  movedSinceFetchMeters: number | null;
+  isManualLocked: boolean;
+  lockRemainingSeconds: number;
+}
+
+const EARTH_M_PER_DEG_LAT = 111320;
+
+function formatClock(ts: number | null): string {
+  if (!ts) return '—';
+  const d = new Date(ts);
+  const hh = String(d.getHours()).padStart(2, '0');
+  const mm = String(d.getMinutes()).padStart(2, '0');
+  const ss = String(d.getSeconds()).padStart(2, '0');
+  return `${hh}:${mm}:${ss}`;
 }
 
 export function DebugDrawer({
@@ -38,12 +55,19 @@ export function DebugDrawer({
   targetBar,
   searchRadiusMeters,
   totalFetched,
+  categoryCount,
   openCount,
+  lastCheckedAt,
+  lastFetchedAt,
+  movedSinceFetchMeters,
+  isManualLocked,
+  lockRemainingSeconds,
 }: DebugDrawerProps) {
   const [latInput, setLatInput] = useState(() => demoCoords.lat.toFixed(5));
   const [lonInput, setLonInput] = useState(() => demoCoords.lon.toFixed(5));
   const [prevCoords, setPrevCoords] = useState(demoCoords);
   const [autoSpin, setAutoSpin] = useState(false);
+  const [stepMeters, setStepMeters] = useState<100 | 250>(100);
 
   if (prevCoords.lat !== demoCoords.lat || prevCoords.lon !== demoCoords.lon) {
     setPrevCoords(demoCoords);
@@ -78,32 +102,44 @@ export function DebugDrawer({
     }
   };
 
+  const handleStep = (dNorthMeters: number, dEastMeters: number) => {
+    if (!demoEnabled) onToggleDemo(true);
+    const dLat = dNorthMeters / EARTH_M_PER_DEG_LAT;
+    const cosLat = Math.max(0.1, Math.cos((demoCoords.lat * Math.PI) / 180));
+    const dLon = dEastMeters / (EARTH_M_PER_DEG_LAT * cosLat);
+    onChangeDemoCoords({
+      lat: Number((demoCoords.lat + dLat).toFixed(6)),
+      lon: Number((demoCoords.lon + dLon).toFixed(6)),
+      accuracy: 5,
+    });
+  };
+
   return (
-    <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/75 backdrop-blur-sm p-0 sm:p-4">
-      <div className="w-full max-w-md max-h-[88dvh] overflow-y-auto rounded-t-2xl sm:rounded-2xl border border-white/[0.08] bg-[#13151a] p-5 safe-pb">
+    <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-[#111317]/60 p-0 sm:p-4">
+      <div className="w-full max-w-md max-h-[90dvh] overflow-y-auto rounded-t-[28px] sm:rounded-[28px] border border-black/[0.08] bg-[#F3F3F1] p-5 safe-pb">
         {/* Header */}
-        <div className="flex items-center justify-between border-b border-white/[0.06] pb-3">
-          <h2 className="text-xs font-semibold uppercase tracking-[0.14em] text-zinc-200">
+        <div className="flex items-center justify-between border-b border-black/[0.06] pb-3">
+          <h2 className="text-base font-semibold text-[#111317]">
             Demo &amp; Diagnostics
           </h2>
           <button
             type="button"
             onClick={onClose}
             aria-label="Close debug drawer"
-            className="rounded-lg p-1.5 text-zinc-500 hover:bg-white/[0.06] hover:text-zinc-200 cursor-pointer"
+            className="flex h-8 w-8 items-center justify-center rounded-full border border-black/[0.07] bg-white text-[#111317] hover:bg-[#EAEAE6] cursor-pointer"
           >
             <X className="h-4 w-4" />
           </button>
         </div>
 
         {/* Demo Mode Toggle */}
-        <div className="mt-4 flex items-center justify-between rounded-xl border border-white/[0.06] bg-[#181b21] px-4 py-3">
+        <div className="mt-3.5 flex items-center justify-between rounded-[20px] border border-black/[0.06] bg-white px-4 py-3">
           <div>
-            <div className="text-sm font-medium text-[#f4f4f2]">
+            <div className="text-sm font-semibold text-[#111317]">
               Simulate GPS &amp; Compass
             </div>
-            <div className="text-xs text-zinc-500">
-              Override sensors for desktop testing
+            <div className="text-xs text-[#6E7178]">
+              Override sensors for testing
             </div>
           </div>
           <button
@@ -116,11 +152,11 @@ export function DebugDrawer({
               onToggleDemo(next);
             }}
             className={`relative h-6 w-11 shrink-0 rounded-full transition-colors cursor-pointer ${
-              demoEnabled ? 'bg-[#e5a93c]' : 'bg-zinc-700'
+              demoEnabled ? 'bg-[#FF3B30]' : 'bg-[#D6D7DA]'
             }`}
           >
             <span
-              className={`absolute top-0.5 left-0.5 h-5 w-5 rounded-full bg-[#0d0e11] transition-transform ${
+              className={`absolute top-0.5 left-0.5 h-5 w-5 rounded-full bg-white transition-transform ${
                 demoEnabled ? 'translate-x-5' : 'translate-x-0'
               }`}
             />
@@ -128,15 +164,15 @@ export function DebugDrawer({
         </div>
 
         {/* Simulated Heading Slider */}
-        <div className="mt-3 rounded-xl border border-white/[0.06] bg-[#181b21] p-4">
+        <div className="mt-2.5 rounded-[20px] border border-black/[0.06] bg-white p-4">
           <div className="flex items-center justify-between">
             <label
               htmlFor="demo-heading-slider"
-              className="text-[11px] font-medium uppercase tracking-[0.12em] text-zinc-400"
+              className="text-xs font-medium text-[#6E7178]"
             >
-              Phone Heading
+              Simulated Heading
             </label>
-            <span className="font-mono text-sm font-medium text-[#e5a93c] tabular-nums">
+            <span className="font-mono text-sm font-semibold text-[#111317] tabular-nums">
               {Math.round(demoHeading)}°
             </span>
           </div>
@@ -152,10 +188,10 @@ export function DebugDrawer({
               if (!demoEnabled) onToggleDemo(true);
               onChangeDemoHeading(Number(e.target.value));
             }}
-            className="mt-3 w-full accent-[#e5a93c] cursor-pointer"
+            className="mt-2.5 w-full accent-[#FF3B30] cursor-pointer"
           />
 
-          <div className="mt-2.5 flex items-center justify-between gap-1.5">
+          <div className="mt-2 flex items-center justify-between gap-1.5">
             {[
               { label: 'N 0°', val: 0 },
               { label: 'E 90°', val: 90 },
@@ -170,7 +206,7 @@ export function DebugDrawer({
                   setAutoSpin(false);
                   onChangeDemoHeading(btn.val);
                 }}
-                className="flex-1 rounded-lg border border-white/[0.08] bg-[#13151a] py-1.5 font-mono text-[11px] text-zinc-300 hover:border-white/20 hover:text-white cursor-pointer"
+                className="flex-1 rounded-full border border-black/[0.06] bg-[#F3F3F1] py-1.5 font-mono text-[11px] text-[#111317] hover:bg-[#E7E7E4] cursor-pointer"
               >
                 {btn.label}
               </button>
@@ -182,10 +218,10 @@ export function DebugDrawer({
                 if (!demoEnabled) onToggleDemo(true);
                 setAutoSpin((s) => !s);
               }}
-              className={`rounded-lg border px-2.5 py-1.5 text-[11px] font-medium cursor-pointer ${
+              className={`rounded-full px-3 py-1.5 text-[11px] font-semibold cursor-pointer ${
                 autoSpin
-                  ? 'border-[#e5a93c]/50 bg-[#e5a93c]/15 text-[#f0c46c]'
-                  : 'border-white/[0.08] bg-[#13151a] text-zinc-300 hover:border-white/20'
+                  ? 'bg-[#FF3B30] text-white'
+                  : 'border border-black/[0.06] bg-[#F3F3F1] text-[#111317] hover:bg-[#E7E7E4]'
               }`}
             >
               {autoSpin ? 'Stop' : 'Spin'}
@@ -194,8 +230,8 @@ export function DebugDrawer({
         </div>
 
         {/* City Presets */}
-        <div className="mt-4">
-          <div className="mb-2 text-[11px] font-medium uppercase tracking-[0.12em] text-zinc-500">
+        <div className="mt-3.5">
+          <div className="mb-1.5 text-xs font-medium text-[#6E7178]">
             City Presets
           </div>
           <div className="flex flex-wrap gap-1.5">
@@ -216,10 +252,10 @@ export function DebugDrawer({
                       accuracy: 5,
                     });
                   }}
-                  className={`rounded-lg border px-3 py-1.5 text-xs font-medium transition cursor-pointer ${
+                  className={`rounded-full px-3 py-1.5 text-xs font-medium transition-colors cursor-pointer ${
                     isSelected
-                      ? 'border-[#e5a93c]/50 bg-[#e5a93c]/15 text-[#f0c46c]'
-                      : 'border-white/[0.08] bg-[#181b21] text-zinc-300 hover:border-white/20'
+                      ? 'bg-[#111317] font-semibold text-white'
+                      : 'border border-black/[0.06] bg-white text-[#555860] hover:text-[#111317]'
                   }`}
                 >
                   {preset.name}
@@ -229,15 +265,71 @@ export function DebugDrawer({
           </div>
         </div>
 
+        {/* Simulated Movement Stepper */}
+        <div className="mt-3 rounded-[20px] border border-black/[0.06] bg-white p-3.5">
+          <div className="flex items-center justify-between">
+            <span className="text-xs font-medium text-[#6E7178]">
+              Move Simulated GPS
+            </span>
+            <div className="flex rounded-full bg-[#F3F3F1] p-0.5">
+              {([100, 250] as const).map((dist) => (
+                <button
+                  key={dist}
+                  type="button"
+                  onClick={() => setStepMeters(dist)}
+                  className={`rounded-full px-2.5 py-0.5 font-mono text-[11px] cursor-pointer ${
+                    stepMeters === dist
+                      ? 'bg-[#111317] text-white font-semibold'
+                      : 'text-[#6E7178] hover:text-[#111317]'
+                  }`}
+                >
+                  {dist}m
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="mt-2.5 grid grid-cols-4 gap-1.5">
+            <button
+              type="button"
+              onClick={() => handleStep(stepMeters, 0)}
+              className="rounded-full border border-black/[0.06] bg-[#F3F3F1] py-2 font-mono text-xs text-[#111317] hover:bg-[#E7E7E4] cursor-pointer"
+            >
+              ↑ N
+            </button>
+            <button
+              type="button"
+              onClick={() => handleStep(-stepMeters, 0)}
+              className="rounded-full border border-black/[0.06] bg-[#F3F3F1] py-2 font-mono text-xs text-[#111317] hover:bg-[#E7E7E4] cursor-pointer"
+            >
+              ↓ S
+            </button>
+            <button
+              type="button"
+              onClick={() => handleStep(0, stepMeters)}
+              className="rounded-full border border-black/[0.06] bg-[#F3F3F1] py-2 font-mono text-xs text-[#111317] hover:bg-[#E7E7E4] cursor-pointer"
+            >
+              → E
+            </button>
+            <button
+              type="button"
+              onClick={() => handleStep(0, -stepMeters)}
+              className="rounded-full border border-black/[0.06] bg-[#F3F3F1] py-2 font-mono text-xs text-[#111317] hover:bg-[#E7E7E4] cursor-pointer"
+            >
+              ← W
+            </button>
+          </div>
+        </div>
+
         {/* Custom Coordinates */}
-        <form onSubmit={handleApplyCoords} className="mt-3 grid grid-cols-5 gap-2">
+        <form onSubmit={handleApplyCoords} className="mt-2.5 grid grid-cols-5 gap-1.5">
           <input
             type="text"
             aria-label="Simulated Latitude"
             value={latInput}
             onChange={(e) => setLatInput(e.target.value)}
             placeholder="Lat"
-            className="col-span-2 rounded-lg border border-white/[0.08] bg-[#181b21] px-3 py-2 font-mono text-xs text-zinc-200 focus:border-[#e5a93c]/60 focus:outline-none"
+            className="col-span-2 rounded-full border border-black/[0.08] bg-white px-3.5 py-2 font-mono text-xs text-[#111317] focus:border-[#111317] focus:outline-none"
           />
           <input
             type="text"
@@ -245,42 +337,61 @@ export function DebugDrawer({
             value={lonInput}
             onChange={(e) => setLonInput(e.target.value)}
             placeholder="Lon"
-            className="col-span-2 rounded-lg border border-white/[0.08] bg-[#181b21] px-3 py-2 font-mono text-xs text-zinc-200 focus:border-[#e5a93c]/60 focus:outline-none"
+            className="col-span-2 rounded-full border border-black/[0.08] bg-white px-3.5 py-2 font-mono text-xs text-[#111317] focus:border-[#111317] focus:outline-none"
           />
           <button
             type="submit"
-            className="col-span-1 rounded-lg border border-white/[0.1] bg-[#f4f4f2] text-xs font-semibold text-[#0d0e11] hover:bg-white cursor-pointer"
+            className="col-span-1 rounded-full bg-[#111317] text-xs font-semibold text-white hover:bg-[#272B33] cursor-pointer"
           >
             Set
           </button>
         </form>
 
         {/* Telemetry Readout */}
-        <div className="mt-4 rounded-xl border border-white/[0.06] bg-[#101216] p-3 font-mono text-[11px] text-zinc-500 space-y-1">
+        <div className="mt-3 rounded-[20px] border border-black/[0.06] bg-white p-3.5 font-mono text-[11px] text-[#6E7178] space-y-1.5 tabular-nums">
           <div className="flex justify-between">
-            <span>Coords ({demoEnabled ? 'DEMO' : 'GPS'}):</span>
-            <span className="text-zinc-300">
+            <span>Coords ({demoEnabled ? 'DEMO' : 'GPS'})</span>
+            <span className="font-medium text-[#111317]">
               {liveCoords
                 ? `${liveCoords.lat.toFixed(5)}, ${liveCoords.lon.toFixed(5)}`
                 : 'None'}
             </span>
           </div>
           <div className="flex justify-between">
-            <span>Heading ({compassSource}):</span>
-            <span className="text-zinc-300">
+            <span>Heading ({compassSource})</span>
+            <span className="font-medium text-[#111317]">
               {activeHeading !== null ? `${activeHeading.toFixed(1)}°` : 'Unavailable'}
             </span>
           </div>
           <div className="flex justify-between">
-            <span>Target Bearing:</span>
-            <span className="text-[#e5a93c]">
+            <span>Target Bearing</span>
+            <span className="font-medium text-[#111317]">
               {targetBar ? `${targetBar.bearingDegrees.toFixed(1)}°` : '—'}
             </span>
           </div>
           <div className="flex justify-between">
-            <span>Overpass:</span>
-            <span className="text-zinc-300">
-              {totalFetched} total · {openCount} open ({(searchRadiusMeters / 1000).toFixed(1)} km)
+            <span>Venues</span>
+            <span className="font-medium text-[#111317]">
+              {totalFetched} cached · {categoryCount} cat · {openCount} open (
+              {(searchRadiusMeters / 1000).toFixed(1)} km)
+            </span>
+          </div>
+          <div className="flex justify-between">
+            <span>Last Check / API Sync</span>
+            <span className="font-medium text-[#111317]">
+              {formatClock(lastCheckedAt)} / {formatClock(lastFetchedAt)}
+            </span>
+          </div>
+          <div className="flex justify-between">
+            <span>Moved From Fetch</span>
+            <span className="font-medium text-[#111317]">
+              {movedSinceFetchMeters !== null ? `${Math.round(movedSinceFetchMeters)} m` : '—'}
+            </span>
+          </div>
+          <div className="flex justify-between">
+            <span>Target Lock</span>
+            <span className="font-medium text-[#111317]">
+              {isManualLocked ? `MANUAL (${lockRemainingSeconds}s)` : 'AUTO (CLOSEST)'}
             </span>
           </div>
         </div>

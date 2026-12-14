@@ -1,5 +1,5 @@
 import OpeningHours from 'opening_hours';
-import type { BarPlace, FetchBarsResult, OpenStatus } from '../types';
+import type { BarPlace, FetchBarsResult, OpenStatus, VenueCategory } from '../types';
 import {
   calculateBearingDegrees,
   estimateWalkingMinutes,
@@ -14,10 +14,30 @@ const FALLBACK_OVERPASS_ENDPOINTS = [
 ];
 const QLEVER_OSM_ENDPOINT = 'https://qlever.dev/api/osm-planet';
 
+export type FetchScope = VenueCategory | 'all';
+
+const AMENITY_BAR_VALUES = new Set(['bar', 'pub', 'biergarten']);
+const SUPPORTED_AMENITY_VALUES = new Set(['bar', 'pub', 'biergarten', 'nightclub']);
+const SUPPORTED_SHOP_VALUES = new Set(['alcohol', 'convenience', 'kiosk', 'supermarket']);
+
+const VENUE_TYPE_LABELS: Record<string, string> = {
+  bar: 'Bar',
+  pub: 'Pub',
+  biergarten: 'Beer Garden',
+  nightclub: 'Nightclub',
+  alcohol: 'Liquor Store',
+  convenience: 'Convenience Store',
+  kiosk: 'Kiosk',
+  supermarket: 'Supermarket',
+};
+
 interface RawVenueRecord {
   id: string;
   name: string;
-  amenity: string;
+  amenity?: string;
+  shop?: string;
+  venueTypeLabel: string;
+  categories: VenueCategory[];
   lat: number;
   lon: number;
   openingHoursRaw?: string;
@@ -46,60 +66,42 @@ interface QLeverBinding {
   osm?: { value: string };
   name?: { value: string };
   altName?: { value: string };
+  brand?: { value: string };
   website?: { value: string };
   amenity?: { value: string };
+  shop?: { value: string };
   oh?: { value: string };
   street?: { value: string };
   housenumber?: { value: string };
   barTag?: { value: string };
   cuisine?: { value: string };
-  drinkBeer?: { value: string };
-  drinkCraftBeer?: { value: string };
-  drinkDraftBeer?: { value: string };
-  drinkWine?: { value: string };
-  brewery?: { value: string };
-  microbrewery?: { value: string };
+  drinkAlcohol?: { value: string };
   wkt?: { value: string };
 }
 
-interface BeerCheckInput {
-  amenity: string;
+interface QLeverResponse {
+  results?: {
+    bindings?: QLeverBinding[];
+  };
+}
+
+interface AlcoholBarCheckInput {
+  amenity?: string;
   name?: string;
   altName?: string;
   website?: string;
   barTag?: string;
   cuisine?: string;
-  drinkBeer?: string;
-  drinkCraftBeer?: string;
-  drinkDraftBeer?: string;
-  drinkDraughtBeer?: string;
-  drinkWine?: string;
-  brewery?: string;
-  microbrewery?: string;
-  realAle?: string;
-  cask?: string;
+  drinkAlcohol?: string;
 }
 
-const NON_BEER_VENUE_RE =
-  /\b(wine\s*bar|wine\s*house|wine\s*room|wine\s*cellar|wine\s*shop|wines|wine|vinbar|vinbaren|vinbix|vincaf[eé]|vinotek|vinbodega|vinhus|enoteca|weinbar|weinstube|bar\s*[àa]\s*vin|vino|champagne\s*bar|sake\s*bar|juice\s*bar|espresso\s*bar|coffee\s*bar|kaffebar|milk\s*bar|salad\s*bar|sushi\s*bar|hookah|shisha)\b|\bvin\s*&|\bog\s+vin\b|vinbar|vincaf[eé]/i;
+const NON_ALCOHOL_BAR_RE =
+  /\b(juice\s*bar|espresso\s*bar|coffee\s*bar|kaffebar|milk\s*bar|salad\s*bar|sushi\s*bar|hookah|shisha|oxygen\s*bar|tea\s*bar|smoothie\s*bar|cereal\s*bar|protein\s*bar|snack\s*bar)\b/i;
 
-const EXPLICIT_BEER_RE =
-  /\b(beer|bier|øl|oel|pub|brew|brewery|brewpub|taproom|taphouse|ale|stout|lager|ipa|pilsner|bodega|værtshus|kro)\b|ølbar|ølsnedker|beerbar/i;
+const EXPLICIT_DRINK_RE =
+  /\b(beer|bier|øl|oel|pub|brew|brewery|brewpub|taproom|taphouse|cocktail|wine|vino|ale|stout|lager|bodega|værtshus|kro|bar)\b/i;
 
-const POSITIVE_BEER_VALUES = new Set([
-  'yes',
-  'designated',
-  'served',
-  'draught',
-  'draft',
-  'tap',
-  'craft',
-  'bottled',
-]);
-
-const NON_BEER_BAR_TYPES = new Set([
-  'wine',
-  'champagne',
+const NON_ALCOHOL_BAR_TYPES = new Set([
   'hookah',
   'shisha',
   'juice',
@@ -107,47 +109,31 @@ const NON_BEER_BAR_TYPES = new Set([
   'oxygen',
   'tea',
   'coffee',
+  'espresso',
+  'salad',
+  'sushi',
 ]);
 
-const WINE_ONLY_VALUES = new Set(['yes', 'designated', 'only', 'served']);
+function isAlcoholServingBar(input: AlcoholBarCheckInput): boolean {
+  if (input.amenity !== 'bar') {
+    return true;
+  }
 
-function isTruthyTag(val: string | undefined): boolean {
-  return Boolean(val && val.toLowerCase() !== 'no');
-}
-
-export function isBeerVenue(input: BeerCheckInput): boolean {
-  if (input.drinkBeer?.toLowerCase() === 'no') {
+  if (input.drinkAlcohol?.toLowerCase() === 'no') {
     return false;
   }
 
-  const hasExplicitBeer =
-    isTruthyTag(input.brewery) ||
-    isTruthyTag(input.microbrewery) ||
-    isTruthyTag(input.realAle) ||
-    isTruthyTag(input.cask) ||
-    POSITIVE_BEER_VALUES.has((input.drinkBeer ?? '').toLowerCase()) ||
-    POSITIVE_BEER_VALUES.has((input.drinkCraftBeer ?? '').toLowerCase()) ||
-    POSITIVE_BEER_VALUES.has((input.drinkDraftBeer ?? '').toLowerCase()) ||
-    POSITIVE_BEER_VALUES.has((input.drinkDraughtBeer ?? '').toLowerCase());
-
-  if (input.amenity === 'pub' || input.amenity === 'biergarten') {
-    return true;
-  }
-
-  if (hasExplicitBeer) {
-    return true;
-  }
-
-  if (NON_BEER_BAR_TYPES.has((input.barTag ?? '').toLowerCase())) {
+  if (NON_ALCOHOL_BAR_TYPES.has((input.barTag ?? '').toLowerCase())) {
     return false;
   }
 
   const cuisineLower = (input.cuisine ?? '').toLowerCase();
-  if (cuisineLower.includes('wine') && !cuisineLower.includes('beer')) {
-    return false;
-  }
-
-  if (WINE_ONLY_VALUES.has((input.drinkWine ?? '').toLowerCase())) {
+  if (
+    cuisineLower.includes('coffee') ||
+    cuisineLower.includes('juice') ||
+    cuisineLower.includes('bubble_tea') ||
+    cuisineLower.includes('sushi')
+  ) {
     return false;
   }
 
@@ -156,8 +142,8 @@ export function isBeerVenue(input: BeerCheckInput): boolean {
     .join(' ');
   if (
     searchText &&
-    NON_BEER_VENUE_RE.test(searchText) &&
-    !EXPLICIT_BEER_RE.test(searchText)
+    NON_ALCOHOL_BAR_RE.test(searchText) &&
+    !EXPLICIT_DRINK_RE.test(searchText.replace(NON_ALCOHOL_BAR_RE, ''))
   ) {
     return false;
   }
@@ -165,9 +151,63 @@ export function isBeerVenue(input: BeerCheckInput): boolean {
   return true;
 }
 
-interface QLeverResponse {
-  results?: {
-    bindings?: QLeverBinding[];
+function resolveVenueClassification(
+  amenityRaw: string | undefined,
+  shopRaw: string | undefined,
+  barCheckInput: Omit<AlcoholBarCheckInput, 'amenity'>
+): {
+  amenity?: string;
+  shop?: string;
+  venueTypeLabel: string;
+  categories: VenueCategory[];
+} | null {
+  const amenity =
+    amenityRaw && SUPPORTED_AMENITY_VALUES.has(amenityRaw) ? amenityRaw : undefined;
+  const shop =
+    shopRaw && SUPPORTED_SHOP_VALUES.has(shopRaw) ? shopRaw : undefined;
+
+  if (!amenity && !shop) {
+    return null;
+  }
+
+  const validAmenity =
+    amenity === 'bar'
+      ? isAlcoholServingBar({ amenity, ...barCheckInput })
+        ? 'bar'
+        : undefined
+      : amenity;
+
+  if (!validAmenity && !shop) {
+    return null;
+  }
+
+  const categories: VenueCategory[] = [];
+  if (validAmenity && AMENITY_BAR_VALUES.has(validAmenity)) {
+    categories.push('bars');
+  }
+  if (validAmenity === 'nightclub') {
+    categories.push('clubs');
+  }
+  if (
+    validAmenity === 'bar' ||
+    validAmenity === 'pub' ||
+    (shop && SUPPORTED_SHOP_VALUES.has(shop))
+  ) {
+    categories.push('alcohol');
+  }
+
+  if (categories.length === 0) {
+    return null;
+  }
+
+  const primaryKey = validAmenity ?? shop ?? 'bar';
+  const venueTypeLabel = VENUE_TYPE_LABELS[primaryKey] ?? 'Venue';
+
+  return {
+    amenity: validAmenity,
+    shop,
+    venueTypeLabel,
+    categories,
   };
 }
 
@@ -201,7 +241,8 @@ export function evaluateOpeningHours(
     const isOpen = oh.getState(now);
     let nextChange: Date | undefined;
     try {
-      nextChange = oh.getNextChange(now);
+      const maxDate = new Date(now.getTime() + 7 * 24 * 60 * 60 * 1000);
+      nextChange = oh.getNextChange(now, maxDate);
     } catch {
       nextChange = undefined;
     }
@@ -224,48 +265,103 @@ function formatAddress(
   return undefined;
 }
 
-function buildOverpassQuery(lat: number, lon: number, radiusMeters: number): string {
+function getTagFiltersForScope(scope: FetchScope): {
+  amenities: string[];
+  shops: string[];
+} {
+  switch (scope) {
+    case 'bars':
+      return { amenities: ['bar', 'pub', 'biergarten'], shops: [] };
+    case 'clubs':
+      return { amenities: ['nightclub'], shops: [] };
+    case 'alcohol':
+      return {
+        amenities: ['bar', 'pub'],
+        shops: ['alcohol', 'convenience', 'kiosk', 'supermarket'],
+      };
+    case 'all':
+    default:
+      return {
+        amenities: ['bar', 'pub', 'biergarten', 'nightclub'],
+        shops: ['alcohol', 'convenience', 'kiosk', 'supermarket'],
+      };
+  }
+}
+
+function buildOverpassQuery(
+  lat: number,
+  lon: number,
+  radiusMeters: number,
+  scope: FetchScope
+): string {
   const r = Math.round(radiusMeters);
+  const { amenities, shops } = getTagFiltersForScope(scope);
+
+  const lines: string[] = [];
+  for (const val of amenities) {
+    lines.push(`  node["amenity"="${val}"](around:${r},${lat},${lon});`);
+    lines.push(`  way["amenity"="${val}"](around:${r},${lat},${lon});`);
+  }
+  for (const val of shops) {
+    lines.push(`  node["shop"="${val}"](around:${r},${lat},${lon});`);
+    lines.push(`  way["shop"="${val}"](around:${r},${lat},${lon});`);
+  }
+
   return `
-[out:json][timeout:12];
+[out:json][timeout:14];
 (
-  node["amenity"="bar"](around:${r},${lat},${lon});
-  node["amenity"="pub"](around:${r},${lat},${lon});
-  node["amenity"="biergarten"](around:${r},${lat},${lon});
-  way["amenity"="bar"](around:${r},${lat},${lon});
-  way["amenity"="pub"](around:${r},${lat},${lon});
-  way["amenity"="biergarten"](around:${r},${lat},${lon});
+${lines.join('\n')}
 );
 out center tags;
 `.trim();
 }
 
-function buildQLeverQuery(lat: number, lon: number, radiusMeters: number): string {
+function buildQLeverQuery(
+  lat: number,
+  lon: number,
+  radiusMeters: number,
+  scope: FetchScope
+): string {
   const radiusKm = (radiusMeters / 1000).toFixed(2);
-  const limit = radiusMeters > 2500 ? 2500 : 800;
+  const limit = 4000;
+  const { amenities, shops } = getTagFiltersForScope(scope);
+
+  const branches: string[] = [];
+  if (amenities.length > 0) {
+    const vals = amenities.map((v) => `"${v}"`).join(' ');
+    branches.push(`{
+    ?osm osmkey:amenity ?amenity .
+    VALUES ?amenity { ${vals} }
+  }`);
+  }
+  if (shops.length > 0) {
+    const vals = shops.map((v) => `"${v}"`).join(' ');
+    branches.push(`{
+    ?osm osmkey:shop ?shop .
+    VALUES ?shop { ${vals} }
+  }`);
+  }
+
+  const filterClause = branches.join(' UNION ');
+
   return `
 PREFIX osmkey: <https://www.openstreetmap.org/wiki/Key:>
 PREFIX geo: <http://www.opengis.net/ont/geosparql#>
 PREFIX geof: <http://www.opengis.net/def/function/geosparql/>
-SELECT ?osm ?name ?altName ?website ?amenity ?oh ?street ?housenumber ?barTag ?cuisine ?drinkBeer ?drinkCraftBeer ?drinkDraftBeer ?drinkWine ?brewery ?microbrewery ?wkt WHERE {
-  ?osm osmkey:amenity ?amenity .
-  VALUES ?amenity { "bar" "pub" "biergarten" }
+SELECT ?osm ?name ?altName ?brand ?website ?amenity ?shop ?oh ?street ?housenumber ?barTag ?cuisine ?drinkAlcohol ?wkt WHERE {
   ?osm geo:hasGeometry/geo:asWKT ?wkt .
   FILTER(geof:distance(?wkt, "POINT(${lon} ${lat})"^^geo:wktLiteral) <= ${radiusKm})
+  ${filterClause}
   OPTIONAL { ?osm osmkey:name ?name . }
   OPTIONAL { ?osm osmkey:alt_name ?altName . }
+  OPTIONAL { ?osm osmkey:brand ?brand . }
   OPTIONAL { ?osm osmkey:website ?website . }
   OPTIONAL { ?osm osmkey:opening_hours ?oh . }
   OPTIONAL { ?osm osmkey:addr:street ?street . }
   OPTIONAL { ?osm osmkey:addr:housenumber ?housenumber . }
   OPTIONAL { ?osm osmkey:bar ?barTag . }
   OPTIONAL { ?osm osmkey:cuisine ?cuisine . }
-  OPTIONAL { ?osm <https://www.openstreetmap.org/wiki/Key:drink:beer> ?drinkBeer . }
-  OPTIONAL { ?osm <https://www.openstreetmap.org/wiki/Key:drink:craft_beer> ?drinkCraftBeer . }
-  OPTIONAL { ?osm <https://www.openstreetmap.org/wiki/Key:drink:draft_beer> ?drinkDraftBeer . }
-  OPTIONAL { ?osm <https://www.openstreetmap.org/wiki/Key:drink:wine> ?drinkWine . }
-  OPTIONAL { ?osm osmkey:brewery ?brewery . }
-  OPTIONAL { ?osm osmkey:microbrewery ?microbrewery . }
+  OPTIONAL { ?osm <https://www.openstreetmap.org/wiki/Key:drink:alcohol> ?drinkAlcohol . }
 }
 LIMIT ${limit}
 `.trim();
@@ -303,7 +399,10 @@ function combineSignals(parentSignal: AbortSignal | undefined, timeoutMs: number
   abort: () => void;
 } {
   const controller = new AbortController();
-  const timer = window.setTimeout(() => controller.abort(new Error('Request timed out')), timeoutMs);
+  const timer = window.setTimeout(
+    () => controller.abort(new Error('Request timed out')),
+    timeoutMs
+  );
 
   const onParentAbort = () => controller.abort(parentSignal?.reason);
   if (parentSignal) {
@@ -365,42 +464,31 @@ async function fetchFromOverpassEndpoint(
       const elLon = el.lon ?? el.center?.lon;
       if (typeof elLat !== 'number' || typeof elLon !== 'number') continue;
       const tags = el.tags ?? {};
-      const amenity = tags.amenity ?? 'bar';
+
+      const classification = resolveVenueClassification(tags.amenity, tags.shop, {
+        name: tags.name,
+        altName: tags.alt_name,
+        website: tags.website ?? tags['contact:website'],
+        barTag: tags.bar,
+        cuisine: tags.cuisine,
+        drinkAlcohol: tags['drink:alcohol'],
+      });
+
+      if (!classification) continue;
+
       const name =
         tags.name?.trim() ||
         tags['name:en']?.trim() ||
-        (amenity === 'pub'
-          ? 'Unnamed Pub'
-          : amenity === 'biergarten'
-            ? 'Unnamed Biergarten'
-            : 'Unnamed Bar');
-
-      if (
-        !isBeerVenue({
-          amenity,
-          name: tags.name,
-          altName: tags.alt_name,
-          website: tags.website ?? tags['contact:website'],
-          barTag: tags.bar,
-          cuisine: tags.cuisine,
-          drinkBeer: tags['drink:beer'],
-          drinkCraftBeer: tags['drink:craft_beer'],
-          drinkDraftBeer: tags['drink:draft_beer'],
-          drinkDraughtBeer: tags['drink:draught_beer'],
-          drinkWine: tags['drink:wine'],
-          brewery: tags.brewery,
-          microbrewery: tags.microbrewery,
-          realAle: tags.real_ale,
-          cask: tags.cask,
-        })
-      ) {
-        continue;
-      }
+        tags.brand?.trim() ||
+        `Unnamed ${classification.venueTypeLabel}`;
 
       records.push({
         id: `${el.type}:${el.id}`,
         name,
-        amenity,
+        amenity: classification.amenity,
+        shop: classification.shop,
+        venueTypeLabel: classification.venueTypeLabel,
+        categories: classification.categories,
         lat: elLat,
         lon: elLon,
         openingHoursRaw: tags.opening_hours,
@@ -417,12 +505,13 @@ async function fetchFromQLever(
   lat: number,
   lon: number,
   radiusMeters: number,
+  scope: FetchScope,
   timeoutMs: number,
   parentSignal?: AbortSignal
 ): Promise<RawVenueRecord[]> {
   const { signal, cleanup } = combineSignals(parentSignal, timeoutMs);
   try {
-    const sparql = buildQLeverQuery(lat, lon, radiusMeters);
+    const sparql = buildQLeverQuery(lat, lon, radiusMeters, scope);
     const response = await fetch(QLEVER_OSM_ENDPOINT, {
       method: 'POST',
       headers: {
@@ -452,37 +541,32 @@ async function fetchFromQLever(
       const coords = parseWktCentroid(wkt);
       if (!coords) continue;
 
-      const amenity = row.amenity?.value ?? 'bar';
-      if (
-        !isBeerVenue({
-          amenity,
+      const classification = resolveVenueClassification(
+        row.amenity?.value,
+        row.shop?.value,
+        {
           name: row.name?.value,
           altName: row.altName?.value,
           website: row.website?.value,
           barTag: row.barTag?.value,
           cuisine: row.cuisine?.value,
-          drinkBeer: row.drinkBeer?.value,
-          drinkCraftBeer: row.drinkCraftBeer?.value,
-          drinkDraftBeer: row.drinkDraftBeer?.value,
-          drinkWine: row.drinkWine?.value,
-          brewery: row.brewery?.value,
-          microbrewery: row.microbrewery?.value,
-        })
-      ) {
-        continue;
-      }
+          drinkAlcohol: row.drinkAlcohol?.value,
+        }
+      );
+
+      if (!classification) continue;
 
       const idParts = osmUri.split('/').slice(-2).join(':');
       records.push({
         id: idParts || osmUri,
         name:
           row.name?.value?.trim() ||
-          (amenity === 'pub'
-            ? 'Unnamed Pub'
-            : amenity === 'biergarten'
-              ? 'Unnamed Biergarten'
-              : 'Unnamed Bar'),
-        amenity,
+          row.brand?.value?.trim() ||
+          `Unnamed ${classification.venueTypeLabel}`,
+        amenity: classification.amenity,
+        shop: classification.shop,
+        venueTypeLabel: classification.venueTypeLabel,
+        categories: classification.categories,
         lat: coords.lat,
         lon: coords.lon,
         openingHoursRaw: row.oh?.value,
@@ -499,11 +583,11 @@ async function fetchRawVenues(
   lat: number,
   lon: number,
   radiusMeters: number,
+  scope: FetchScope,
   parentSignal?: AbortSignal
 ): Promise<RawVenueRecord[]> {
-  const overpassQuery = buildOverpassQuery(lat, lon, radiusMeters);
+  const overpassQuery = buildOverpassQuery(lat, lon, radiusMeters, scope);
 
-  // Race primary Overpass and QLever OSM Planet so whichever is faster & healthy wins
   const overpassRaceController = new AbortController();
   const qleverRaceController = new AbortController();
 
@@ -523,7 +607,7 @@ async function fetchRawVenues(
     const primaryOverpassPromise = fetchFromOverpassEndpoint(
       PRIMARY_OVERPASS,
       overpassQuery,
-      7000,
+      8000,
       overpassRaceController.signal
     ).then((res) => {
       qleverRaceController.abort();
@@ -534,7 +618,8 @@ async function fetchRawVenues(
       lat,
       lon,
       radiusMeters,
-      10000,
+      scope,
+      14000,
       qleverRaceController.signal
     ).then((res) => {
       overpassRaceController.abort();
@@ -549,14 +634,13 @@ async function fetchRawVenues(
       }
     }
 
-    // Fallback sequential Overpass mirrors if both primary sources failed
     let lastError: Error | null = null;
     for (const endpoint of FALLBACK_OVERPASS_ENDPOINTS) {
       try {
         return await fetchFromOverpassEndpoint(
           endpoint,
           overpassQuery,
-          6500,
+          5000,
           parentSignal
         );
       } catch (err) {
@@ -581,11 +665,29 @@ export function recomputeBarMetrics(
   userLon: number,
   now: Date = new Date()
 ): BarPlace[] {
+  const nowMs = now.getTime();
   return bars
     .map((bar) => {
       const distanceMeters = haversineDistanceMeters(userLat, userLon, bar.lat, bar.lon);
       const bearingDegrees = calculateBearingDegrees(userLat, userLon, bar.lat, bar.lon);
       const walkingMinutes = estimateWalkingMinutes(distanceMeters);
+
+      const nextChangeMs = bar.nextChange ? bar.nextChange.getTime() : null;
+      const evaluatedAt = bar.hoursEvaluatedAt ?? 0;
+      const needsHoursReeval =
+        !bar.hoursEvaluatedAt ||
+        (nextChangeMs !== null && nowMs >= nextChangeMs) ||
+        (nextChangeMs === null && Boolean(bar.openingHoursRaw) && nowMs - evaluatedAt >= 60_000);
+
+      if (!needsHoursReeval) {
+        return {
+          ...bar,
+          distanceMeters,
+          bearingDegrees,
+          walkingMinutes,
+        };
+      }
+
       const { openStatus, nextChange } = evaluateOpeningHours(
         bar.openingHoursRaw,
         bar.lat,
@@ -599,27 +701,71 @@ export function recomputeBarMetrics(
         walkingMinutes,
         openStatus,
         nextChange,
+        hoursEvaluatedAt: nowMs,
       };
     })
     .sort((a, b) => a.distanceMeters - b.distanceMeters);
+}
+
+export function mergeVenueLists(
+  existing: BarPlace[],
+  incoming: BarPlace[],
+  userLat: number,
+  userLon: number,
+  now: Date = new Date()
+): BarPlace[] {
+  const byId = new Map<string, BarPlace>();
+  for (const item of existing) {
+    byId.set(item.id, item);
+  }
+  for (const item of incoming) {
+    const prev = byId.get(item.id);
+    if (prev) {
+      const mergedCategories = Array.from(
+        new Set([...prev.categories, ...item.categories])
+      );
+      byId.set(item.id, {
+        ...prev,
+        ...item,
+        categories: mergedCategories,
+      });
+    } else {
+      byId.set(item.id, item);
+    }
+  }
+  return recomputeBarMetrics(Array.from(byId.values()), userLat, userLon, now);
 }
 
 export async function fetchNearbyBars(
   lat: number,
   lon: number,
   radiusMeters: number,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  scope: FetchScope = 'all'
 ): Promise<FetchBarsResult> {
-  const records = await fetchRawVenues(lat, lon, radiusMeters, signal);
+  const records = await fetchRawVenues(lat, lon, radiusMeters, scope, signal);
   const now = new Date();
 
-  const seen = new Set<string>();
-  const bars: BarPlace[] = [];
-
+  const byId = new Map<string, RawVenueRecord>();
   for (const rec of records) {
-    if (seen.has(rec.id)) continue;
-    seen.add(rec.id);
+    const existing = byId.get(rec.id);
+    if (existing) {
+      const mergedCategories = Array.from(
+        new Set([...existing.categories, ...rec.categories])
+      );
+      byId.set(rec.id, {
+        ...existing,
+        amenity: existing.amenity ?? rec.amenity,
+        shop: existing.shop ?? rec.shop,
+        categories: mergedCategories,
+      });
+    } else {
+      byId.set(rec.id, rec);
+    }
+  }
 
+  const bars: BarPlace[] = [];
+  for (const rec of byId.values()) {
     const distanceMeters = haversineDistanceMeters(lat, lon, rec.lat, rec.lon);
     const bearingDegrees = calculateBearingDegrees(lat, lon, rec.lat, rec.lon);
     const walkingMinutes = estimateWalkingMinutes(distanceMeters);
@@ -634,6 +780,9 @@ export async function fetchNearbyBars(
       id: rec.id,
       name: rec.name,
       amenity: rec.amenity,
+      shop: rec.shop,
+      venueTypeLabel: rec.venueTypeLabel,
+      categories: rec.categories,
       lat: rec.lat,
       lon: rec.lon,
       distanceMeters,
@@ -642,6 +791,7 @@ export async function fetchNearbyBars(
       openingHoursRaw: rec.openingHoursRaw,
       openStatus,
       nextChange,
+      hoursEvaluatedAt: now.getTime(),
       address: rec.address,
     });
   }

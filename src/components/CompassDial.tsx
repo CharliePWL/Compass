@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { Compass } from 'lucide-react';
-import { normalizeDegrees, shortestAngleDelta } from '../utils/geo';
+import { formatBearingCardinal, normalizeDegrees, shortestAngleDelta } from '../utils/geo';
 
 interface CompassDialProps {
   bearingDegrees: number | null;
@@ -11,15 +11,16 @@ interface CompassDialProps {
 }
 
 function useContinuousAngle(targetDeg: number): number {
+  const safeTarget = Number.isFinite(targetDeg) ? targetDeg : 0;
   const [state, setState] = useState(() => ({
-    target: targetDeg,
-    continuous: normalizeDegrees(targetDeg),
+    target: safeTarget,
+    continuous: normalizeDegrees(safeTarget),
   }));
 
-  if (state.target !== targetDeg) {
-    const delta = shortestAngleDelta(state.continuous, targetDeg);
+  if (state.target !== safeTarget) {
+    const delta = shortestAngleDelta(state.continuous, safeTarget);
     setState({
-      target: targetDeg,
+      target: safeTarget,
       continuous:
         Math.abs(delta) < 0.05 ? state.continuous : state.continuous + delta,
     });
@@ -49,37 +50,24 @@ export function CompassDial({
   const ticks = Array.from({ length: 60 }, (_, i) => i * 6);
 
   return (
-    <div className="relative flex w-full flex-col items-center justify-center select-none py-1">
-      {/* Subtle warm ambient tone when aligned */}
-      <div
-        className={`pointer-events-none absolute h-[clamp(11rem,28dvh,16rem)] w-[clamp(11rem,28dvh,16rem)] rounded-full blur-3xl transition-opacity duration-700 ${
-          isAligned
-            ? 'bg-[#e5a93c]/12 opacity-100'
-            : hasTarget
-              ? 'bg-[#e5a93c]/5 opacity-100'
-              : 'opacity-0'
-        }`}
-      />
-
-      {/* Precision top index mark */}
-      <div className="relative z-10 mb-1.5 flex flex-col items-center">
+    <div className="relative flex h-full w-full flex-col items-center justify-center rounded-[24px] border border-black/[0.06] bg-white px-4 py-2.5 select-none">
+      {/* Top index notch */}
+      <div className="mb-1.5 flex flex-col items-center">
         <div
-          className={`h-2 w-px transition-colors duration-300 ${
-            isAligned ? 'bg-[#e5a93c]' : 'bg-white/30'
+          className={`h-2 w-0.5 rounded-full transition-colors duration-150 ${
+            isAligned ? 'bg-[#FF3B30]' : hasTarget ? 'bg-[#111317]' : 'bg-[#D0D1D4]'
           }`}
         />
       </div>
 
-      {/* Minimalist Scandinavian instrument dial */}
+      {/* Circular instrument dial */}
       <div
-        className={`relative flex h-[clamp(12rem,31dvh,17rem)] w-[clamp(12rem,31dvh,17rem)] items-center justify-center rounded-full border bg-[#121419] transition-colors duration-500 ${
-          isAligned
-            ? 'border-[#e5a93c]/45 shadow-[0_0_0_1px_rgba(229,169,60,0.12)]'
-            : 'border-white/[0.08]'
+        className={`relative flex h-[clamp(11.5rem,30dvh,17rem)] w-[clamp(11.5rem,30dvh,17rem)] items-center justify-center rounded-full border bg-[#F7F7F5] transition-colors duration-150 ${
+          isAligned ? 'border-[#111317]' : 'border-[#E3E3DF]'
         }`}
       >
-        {/* Subtle inner hairline ring */}
-        <div className="pointer-events-none absolute inset-6 rounded-full border border-white/[0.04]" />
+        {/* Inner hairline ring */}
+        <div className="pointer-events-none absolute inset-6 rounded-full border border-black/[0.05]" />
 
         {/* Rotating precision bezel */}
         <div
@@ -98,10 +86,10 @@ export function CompassDial({
                 <div
                   className={
                     isMajor
-                      ? 'mt-2 h-2 w-px bg-[#e5a93c]/80'
+                      ? 'mt-2 h-2.5 w-px bg-[#111317]'
                       : isMedium
-                        ? 'mt-2 h-1.5 w-px bg-white/30'
-                        : 'mt-2.5 h-1 w-px bg-white/10'
+                        ? 'mt-2 h-1.5 w-px bg-[#8A8D94]'
+                        : 'mt-2.5 h-1 w-px bg-[#DCDCD7]'
                   }
                 />
               </div>
@@ -110,88 +98,79 @@ export function CompassDial({
 
           {/* Upright cardinal typography */}
           <span
-            className="absolute top-5 left-1/2 -translate-x-1/2 text-[10px] font-semibold tracking-widest text-[#e5a93c] transition-transform duration-150 ease-out"
+            className="absolute top-5 left-1/2 -translate-x-1/2 text-[11px] font-bold tracking-widest text-[#111317] transition-transform duration-150 ease-out"
             style={{ transform: `rotate(${-continuousDial}deg)` }}
           >
             N
           </span>
           <span
-            className="absolute right-5 top-1/2 -translate-y-1/2 text-[10px] font-medium text-zinc-500 transition-transform duration-150 ease-out"
+            className="absolute right-5 top-1/2 -translate-y-1/2 text-[10px] font-medium text-[#8A8D94] transition-transform duration-150 ease-out"
             style={{ transform: `rotate(${-continuousDial}deg)` }}
           >
             E
           </span>
           <span
-            className="absolute bottom-5 left-1/2 -translate-x-1/2 text-[10px] font-medium text-zinc-500 transition-transform duration-150 ease-out"
+            className="absolute bottom-5 left-1/2 -translate-x-1/2 text-[10px] font-medium text-[#8A8D94] transition-transform duration-150 ease-out"
             style={{ transform: `rotate(${-continuousDial}deg)` }}
           >
             S
           </span>
           <span
-            className="absolute left-5 top-1/2 -translate-y-1/2 text-[10px] font-medium text-zinc-500 transition-transform duration-150 ease-out"
+            className="absolute left-5 top-1/2 -translate-y-1/2 text-[10px] font-medium text-[#8A8D94] transition-transform duration-150 ease-out"
             style={{ transform: `rotate(${-continuousDial}deg)` }}
           >
             W
           </span>
         </div>
 
-        {/* Minimalist geometric pointer */}
+        {/* Geometric pointer */}
         {hasTarget && bearingDegrees !== null ? (
           <div
             className="relative z-10 flex h-full w-full items-center justify-center transition-transform duration-150 ease-out will-change-transform"
             style={{ transform: `rotate(${continuousArrow}deg)` }}
           >
             <svg viewBox="0 0 200 200" className="h-[74%] w-[74%] overflow-visible">
-              {/* Matte counterweight tail */}
-              <polygon points="100,158 106,108 100,113 94,108" fill="#2c303a" />
+              {/* Neutral counterweight tail */}
+              <polygon points="100,158 106,100 100,108 94,100" fill="#B8BAC0" />
 
-              {/* Precision Nordic brass needle */}
-              <polygon
-                points="100,26 114,106 100,96 86,106"
-                fill="#e5a93c"
-                strokeLinejoin="round"
-              />
+              {/* Flat red instrument needle */}
+              <polygon points="100,22 112,102 100,92 88,102" fill="#FF3B30" />
 
-              {/* Center ring pivot */}
+              {/* Center pivot */}
               <circle
                 cx="100"
                 cy="100"
-                r="7.5"
-                fill="#121419"
-                stroke="#e5a93c"
-                strokeWidth="2.5"
+                r="6.5"
+                fill="#FFFFFF"
+                stroke="#111317"
+                strokeWidth="2"
               />
             </svg>
           </div>
         ) : (
-          <div className="relative z-10 flex flex-col items-center justify-center gap-2 text-zinc-500">
-            <Compass
-              className={`h-7 w-7 stroke-[1.5] ${
-                isLoading ? 'animate-spin text-[#e5a93c]/70' : ''
-              }`}
-            />
-            <span className="text-[10px] font-medium tracking-[0.14em] uppercase">
+          <div className="relative z-10 flex flex-col items-center justify-center gap-2 text-[#8A8D94]">
+            <Compass className="h-6 w-6 stroke-[1.5]" />
+            <span className="text-[11px] font-medium tracking-wide uppercase">
               {isLoading ? 'Searching' : 'No target'}
             </span>
           </div>
         )}
       </div>
 
-      {/* Quiet telemetry line */}
-      <div className="mt-2.5 flex items-center justify-center">
-        {isAligned ? (
-          <span className="inline-flex items-center gap-1.5 rounded-full border border-[#e5a93c]/30 bg-[#e5a93c]/10 px-3 py-0.5 text-[11px] font-medium tracking-wide text-[#f0c46c]">
-            <span className="h-1.5 w-1.5 rounded-full bg-[#e5a93c]" />
-            Straight ahead
+      {/* Clean telemetry line */}
+      <div className="mt-2 flex h-5 items-center justify-center">
+        {isAligned && bearingDegrees !== null ? (
+          <span className="font-mono text-xs font-semibold text-[#111317] tabular-nums">
+            Aligned · {Math.round(bearingDegrees)}° {formatBearingCardinal(bearingDegrees)}
           </span>
-        ) : hasTarget ? (
-          <span className="font-mono text-[11px] tracking-wide text-zinc-500 tabular-nums">
+        ) : hasTarget && bearingDegrees !== null ? (
+          <span className="font-mono text-xs text-[#6E7178] tabular-nums">
             {hasSensorHeading
               ? `HDG ${Math.round(effectiveHeading)}° · REL ${Math.round(rawArrowAngle)}°`
-              : `BEARING ${Math.round(bearingDegrees ?? 0)}°`}
+              : `Bearing ${Math.round(bearingDegrees)}° ${formatBearingCardinal(bearingDegrees)}`}
           </span>
         ) : (
-          <span className="text-[11px] text-zinc-600">Waiting for nearby venues</span>
+          <span className="text-xs text-[#8A8D94]">Waiting for matching venue</span>
         )}
       </div>
     </div>

@@ -1,5 +1,7 @@
 export type OpenStatus = 'open' | 'closed' | 'unknown';
 
+export type VenueCategory = 'bars' | 'clubs' | 'alcohol';
+
 export interface Coordinates {
   lat: number;
   lon: number;
@@ -9,7 +11,10 @@ export interface Coordinates {
 export interface BarPlace {
   id: string;
   name: string;
-  amenity: string;
+  amenity?: string;
+  shop?: string;
+  venueTypeLabel: string;
+  categories: VenueCategory[];
   lat: number;
   lon: number;
   distanceMeters: number;
@@ -18,6 +23,7 @@ export interface BarPlace {
   openingHoursRaw?: string;
   openStatus: OpenStatus;
   nextChange?: Date;
+  hoursEvaluatedAt?: number;
   address?: string;
 }
 
