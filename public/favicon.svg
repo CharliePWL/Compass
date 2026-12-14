@@ -1,28 +1,52 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
-  <rect width="512" height="512" rx="112" fill="#F3F3F1"/>
-  <rect x="2" y="2" width="508" height="508" rx="110" fill="none" stroke="#DCDCD8" stroke-width="4"/>
-  <!-- Clean white dial plate -->
-  <circle cx="256" cy="256" r="174" fill="#FFFFFF" stroke="#DCDCD8" stroke-width="4"/>
-  <circle cx="256" cy="256" r="134" fill="none" stroke="#EFEFED" stroke-width="2"/>
-  <!-- 4 major cardinal ticks + 8 minor 30-degree ticks -->
-  <g stroke-linecap="round">
-    <line x1="256" y1="92" x2="256" y2="112" stroke="#111317" stroke-width="8"/>
-    <line x1="420" y1="256" x2="400" y2="256" stroke="#111317" stroke-width="8"/>
-    <line x1="256" y1="420" x2="256" y2="400" stroke="#111317" stroke-width="8"/>
-    <line x1="92" y1="256" x2="112" y2="256" stroke="#111317" stroke-width="8"/>
-    <line x1="256" y1="92" x2="256" y2="104" stroke="#9EA1A8" stroke-width="4" transform="rotate(30 256 256)"/>
-    <line x1="256" y1="92" x2="256" y2="104" stroke="#9EA1A8" stroke-width="4" transform="rotate(60 256 256)"/>
-    <line x1="256" y1="92" x2="256" y2="104" stroke="#9EA1A8" stroke-width="4" transform="rotate(120 256 256)"/>
-    <line x1="256" y1="92" x2="256" y2="104" stroke="#9EA1A8" stroke-width="4" transform="rotate(150 256 256)"/>
-    <line x1="256" y1="92" x2="256" y2="104" stroke="#9EA1A8" stroke-width="4" transform="rotate(210 256 256)"/>
-    <line x1="256" y1="92" x2="256" y2="104" stroke="#9EA1A8" stroke-width="4" transform="rotate(240 256 256)"/>
-    <line x1="256" y1="92" x2="256" y2="104" stroke="#9EA1A8" stroke-width="4" transform="rotate(300 256 256)"/>
-    <line x1="256" y1="92" x2="256" y2="104" stroke="#9EA1A8" stroke-width="4" transform="rotate(330 256 256)"/>
-  </g>
-  <!-- Geometric Compass Needle pointing NE -->
-  <g transform="translate(256 256) rotate(32)">
-    <polygon points="0,116 19,2 0,14 -19,2" fill="#B8BAC0"/>
-    <polygon points="0,-134 27,12 0,-4 -27,12" fill="#FF3B30"/>
-    <circle cx="0" cy="0" r="15" fill="#FFFFFF" stroke="#111317" stroke-width="6"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="100%" height="100%">
+  <defs>
+    <clipPath id="dialClip3">
+      <circle cx="234" cy="266" r="164"/>
+    </clipPath>
+  </defs>
+  <rect width="512" height="512" rx="112" fill="#F3F3F1"/><rect x="2" y="2" width="508" height="508" rx="110" fill="none" stroke="#DCDCD8" stroke-width="4"/>
+  <g transform="translate(256 256) scale(0.94) translate(-264 -256)">
+    <!-- Beer Mug Handle -->
+    <path d="M 382 206 H 416 C 440 206 454 224 454 250 V 302 C 454 328 440 346 416 346 H 380" fill="none" stroke="#111317" stroke-width="22" stroke-linejoin="round"/>
+    <!-- Dial Interior -->
+    <circle cx="234" cy="266" r="164" fill="#FFFFFF"/>
+    <g clip-path="url(#dialClip3)">
+      <rect x="60" y="182" width="350" height="270" fill="#FBBF24"/>
+      <rect x="234" y="182" width="176" height="270" fill="#F59E0B" opacity="0.45"/>
+      <circle cx="132" cy="332" r="10" fill="#FEF3C7"/>
+      <circle cx="322" cy="350" r="12" fill="#FEF3C7"/>
+      <circle cx="294" cy="236" r="8" fill="#FEF3C7"/>
+      <circle cx="174" cy="384" r="7" fill="#FEF3C7"/>
+      <circle cx="148" cy="238" r="6" fill="#FEF3C7"/>
+    </g>
+    <!-- Crisp Compass Bezel Ring -->
+    <circle cx="234" cy="266" r="164" fill="none" stroke="#111317" stroke-width="13"/>
+    <!-- Frothy Beer Foam Head Overflowing Top Rim -->
+    <path d="M 88 188
+             C 78 152 106 118 144 124
+             C 162 92 208 82 234 104
+             C 262 82 308 92 326 124
+             C 362 118 390 152 380 188
+             C 360 198 340 182 318 194
+             C 296 204 274 182 252 194
+             C 230 206 208 182 186 194
+             C 164 204 144 182 122 194
+             C 106 202 94 196 88 188 Z"
+          fill="#FFFFFF" stroke="#111317" stroke-width="13" stroke-linejoin="round"/>
+    <!-- Compass Cardinal Markers -->
+    <polygon points="234,118 220,144 248,144" fill="#FF3B30"/>
+    <line x1="234" y1="418" x2="234" y2="394" stroke="#111317" stroke-width="8" stroke-linecap="round"/>
+    <line x1="82" y1="266" x2="106" y2="266" stroke="#111317" stroke-width="8" stroke-linecap="round"/>
+    <line x1="386" y1="266" x2="362" y2="266" stroke="#111317" stroke-width="8" stroke-linecap="round"/>
+    <!-- Seamless White-Haloed Compass Needle -->
+    <g transform="translate(234 290) rotate(32)">
+      <!-- Unified outer white halo -->
+      <polygon points="0,88 18,0 0,8 -18,0" fill="#FFFFFF" stroke="#FFFFFF" stroke-width="12" stroke-linejoin="round"/>
+      <polygon points="0,-96 24,8 0,-2 -24,8" fill="#FFFFFF" stroke="#FFFFFF" stroke-width="12" stroke-linejoin="round"/>
+      <!-- Clean inner needle halves -->
+      <polygon points="0,88 18,0 0,10 -18,0" fill="#111317"/>
+      <polygon points="0,-96 24,8 0,-2 -24,8" fill="#FF3B30"/>
+      <circle cx="0" cy="0" r="12.5" fill="#FFFFFF" stroke="#111317" stroke-width="6"/>
+    </g>
   </g>
 </svg>
