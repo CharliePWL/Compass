@@ -14,7 +14,7 @@ const FALLBACK_OVERPASS_ENDPOINTS = [
 ];
 const QLEVER_OSM_ENDPOINT = 'https://qlever.dev/api/osm-planet';
 
-const CACHE_STORAGE_KEY = 'bar-compass:venue-cache:v1';
+const CACHE_STORAGE_KEY = 'bar-compass:venue-cache:v2';
 const CACHE_SOFT_TTL_MS = 15 * 60 * 1000;
 const CACHE_OFFLINE_MAX_AGE_MS = 12 * 60 * 60 * 1000;
 const CACHE_MAX_ENTRIES = 6;
@@ -22,7 +22,13 @@ const CACHE_MAX_ENTRIES = 6;
 export type FetchScope = VenueCategory | 'all';
 
 const AMENITY_BAR_VALUES = new Set(['bar', 'pub', 'biergarten']);
-const SUPPORTED_AMENITY_VALUES = new Set(['bar', 'pub', 'biergarten', 'nightclub']);
+const SUPPORTED_AMENITY_VALUES = new Set([
+  'bar',
+  'pub',
+  'biergarten',
+  'nightclub',
+  'music_venue',
+]);
 const SUPPORTED_SHOP_VALUES = new Set(['alcohol', 'convenience', 'kiosk', 'supermarket']);
 
 const VENUE_TYPE_LABELS: Record<string, string> = {
@@ -30,6 +36,7 @@ const VENUE_TYPE_LABELS: Record<string, string> = {
   pub: 'Pub',
   biergarten: 'Beer Garden',
   nightclub: 'Nightclub',
+  music_venue: 'Music Venue',
   alcohol: 'Liquor Store',
   convenience: 'Convenience Store',
   kiosk: 'Kiosk',
@@ -74,6 +81,7 @@ interface QLeverBinding {
   brand?: { value: string };
   website?: { value: string };
   amenity?: { value: string };
+  leisure?: { value: string };
   shop?: { value: string };
   oh?: { value: string };
   street?: { value: string };
@@ -87,6 +95,9 @@ interface QLeverBinding {
   drinkWine?: { value: string };
   brewery?: { value: string };
   microbrewery?: { value: string };
+  dance?: { value: string };
+  liveMusic?: { value: string };
+  nightclubTag?: { value: string };
   wkt?: { value: string };
 }
 
@@ -98,6 +109,7 @@ interface QLeverResponse {
 
 interface BarClassificationInput {
   amenity?: string;
+  leisure?: string;
   name?: string;
   altName?: string;
   website?: string;
@@ -111,6 +123,10 @@ interface BarClassificationInput {
   drinkWine?: string;
   brewery?: string;
   microbrewery?: string;
+  dance?: string;
+  liveMusic?: string;
+  nightclubTag?: string;
+  openingHoursRaw?: string;
   realAle?: string;
   cask?: string;
 }
@@ -135,6 +151,17 @@ const WINE_BAR_RE =
 
 const EXPLICIT_BEER_RE =
   /\b(beer|bier|øl|oel|pub|brew|brewery|brewpub|taproom|taphouse|ale|stout|lager|ipa|pilsner|bodega|værtshus|kro)\b|ølbar|ølsnedker|beerbar/i;
+
+const DANCE_STUDIO_RE =
+  /\b(dansestudie|dance\s*studio|dance\s*school|danseskole|ballet|salsa\s*school|mambo\s*klub|ballroom|academy|danceworks|fitness|zumba|pilates)\b/i;
+
+const NON_DANCE_BAR_RE =
+  /\b(bodega|værtshus|vinstue|poolhall|sports?\s*bar|darts|flight\s*club|comedy\s*club|rum\s*club|gin\s*club|whisky\s*club|cigar\s*club|book\s*club|golf|chess|ale\s*house|hop\s*house|taproom|taphouse|brewery)\b/i;
+
+const DANCE_VENUE_NAME_RE =
+  /\b(nightclub|natklub|disco|diskotek|dance|dans|rave|techno|house\s*music|club\s*music|dj|karaoke|party|afterparty|music\s*club|social\s*club|cocktail\s*club)\b|bier\s*bar|kuhstall|shen\s*mao/i;
+
+const LATE_NIGHT_HOURS_RE = /\b(0[3-6]|2[7-9]):\d{2}|21:30\+|22:00\+|23:00\+/;
 
 const NON_ALCOHOL_BAR_TYPES = new Set([
   'hookah',
@@ -161,6 +188,7 @@ const POSITIVE_BEER_VALUES = new Set([
 ]);
 
 const WINE_BAR_TYPES = new Set(['wine', 'champagne']);
+const DANCE_BAR_TYPES = new Set(['club', 'dance', 'disco', 'nightclub']);
 const WINE_ONLY_VALUES = new Set(['yes', 'designated', 'only', 'served']);
 
 function isTruthyTag(val: string | undefined): boolean {
@@ -243,10 +271,67 @@ function isWineFocusedBar(input: BarClassificationInput): boolean {
   return false;
 }
 
+function isDanceVenue(
+  validAmenity: string | undefined,
+  leisure: string | undefined,
+  input: BarClassificationInput
+): { isDance: boolean; danceLabel?: string } {
+  const searchText = [input.name, input.altName, input.website]
+    .filter(Boolean)
+    .join(' ');
+
+  if (validAmenity === 'nightclub') {
+    if (/\bcomedy\s*club\b/i.test(searchText)) {
+      return { isDance: false };
+    }
+    return { isDance: true, danceLabel: 'Nightclub' };
+  }
+
+  if (validAmenity === 'music_venue') {
+    return { isDance: true, danceLabel: 'Music Venue' };
+  }
+
+  if (leisure === 'dance') {
+    if (DANCE_STUDIO_RE.test(searchText)) {
+      return { isDance: false };
+    }
+    return { isDance: true, danceLabel: 'Dance Club' };
+  }
+
+  if (validAmenity === 'bar' || validAmenity === 'pub') {
+    if (
+      isTruthyTag(input.dance) ||
+      isTruthyTag(input.nightclubTag) ||
+      DANCE_BAR_TYPES.has((input.barTag ?? '').toLowerCase())
+    ) {
+      return { isDance: true, danceLabel: 'Dance Bar' };
+    }
+
+    const isNonDanceSpot =
+      NON_DANCE_BAR_RE.test(searchText) ||
+      (input.barTag ?? '').toLowerCase() === 'sportsbar';
+
+    if (validAmenity === 'bar' && !isNonDanceSpot) {
+      if (isTruthyTag(input.liveMusic)) {
+        return { isDance: true, danceLabel: 'Dance Bar' };
+      }
+      if (LATE_NIGHT_HOURS_RE.test(input.openingHoursRaw ?? '')) {
+        return { isDance: true, danceLabel: 'Dance Bar' };
+      }
+      if (searchText && DANCE_VENUE_NAME_RE.test(searchText)) {
+        return { isDance: true, danceLabel: 'Dance Bar' };
+      }
+    }
+  }
+
+  return { isDance: false };
+}
+
 function resolveVenueClassification(
   amenityRaw: string | undefined,
   shopRaw: string | undefined,
-  barCheckInput: Omit<BarClassificationInput, 'amenity'>
+  leisureRaw: string | undefined,
+  barCheckInput: Omit<BarClassificationInput, 'amenity' | 'leisure'>
 ): {
   amenity?: string;
   shop?: string;
@@ -257,8 +342,9 @@ function resolveVenueClassification(
     amenityRaw && SUPPORTED_AMENITY_VALUES.has(amenityRaw) ? amenityRaw : undefined;
   const shop =
     shopRaw && SUPPORTED_SHOP_VALUES.has(shopRaw) ? shopRaw : undefined;
+  const leisure = leisureRaw === 'dance' ? 'dance' : undefined;
 
-  if (!amenity && !shop) {
+  if (!amenity && !shop && !leisure) {
     return null;
   }
 
@@ -269,7 +355,7 @@ function resolveVenueClassification(
         : undefined
       : amenity;
 
-  if (!validAmenity && !shop) {
+  if (!validAmenity && !shop && !leisure) {
     return null;
   }
 
@@ -279,12 +365,16 @@ function resolveVenueClassification(
     validAmenity === 'bar' &&
     (isTruthyTag(barCheckInput.microbrewery) || isTruthyTag(barCheckInput.brewery));
 
+  const danceCheck = !isWineBar
+    ? isDanceVenue(validAmenity, leisure, barCheckInput)
+    : { isDance: false };
+
   const categories: VenueCategory[] = [];
   if (validAmenity && AMENITY_BAR_VALUES.has(validAmenity) && !isWineBar) {
     categories.push('bars');
   }
-  if (validAmenity === 'nightclub') {
-    categories.push('clubs');
+  if (danceCheck.isDance) {
+    categories.push('dance');
   }
   if (
     validAmenity === 'bar' ||
@@ -300,11 +390,13 @@ function resolveVenueClassification(
   }
 
   const primaryKey = validAmenity ?? shop ?? 'bar';
-  const venueTypeLabel = isWineBar
-    ? 'Wine Bar'
-    : isBrewpub
-      ? 'Brewpub'
-      : (VENUE_TYPE_LABELS[primaryKey] ?? 'Venue');
+  const venueTypeLabel =
+    danceCheck.danceLabel ??
+    (isWineBar
+      ? 'Wine Bar'
+      : isBrewpub
+        ? 'Brewpub'
+        : (VENUE_TYPE_LABELS[primaryKey] ?? 'Venue'));
 
   return {
     amenity: validAmenity,
@@ -371,22 +463,29 @@ function formatAddress(
 function getTagFiltersForScope(scope: FetchScope): {
   amenities: string[];
   shops: string[];
+  includeLeisureDance: boolean;
 } {
   switch (scope) {
     case 'bars':
-      return { amenities: ['bar', 'pub', 'biergarten'], shops: [] };
-    case 'clubs':
-      return { amenities: ['nightclub'], shops: [] };
+      return { amenities: ['bar', 'pub', 'biergarten'], shops: [], includeLeisureDance: false };
+    case 'dance':
+      return {
+        amenities: ['nightclub', 'music_venue', 'bar', 'pub'],
+        shops: [],
+        includeLeisureDance: true,
+      };
     case 'alcohol':
       return {
         amenities: ['bar', 'pub', 'biergarten'],
         shops: ['alcohol', 'convenience', 'kiosk', 'supermarket'],
+        includeLeisureDance: false,
       };
     case 'all':
     default:
       return {
-        amenities: ['bar', 'pub', 'biergarten', 'nightclub'],
+        amenities: ['bar', 'pub', 'biergarten', 'nightclub', 'music_venue'],
         shops: ['alcohol', 'convenience', 'kiosk', 'supermarket'],
+        includeLeisureDance: true,
       };
   }
 }
@@ -398,7 +497,7 @@ function buildOverpassQuery(
   scope: FetchScope
 ): string {
   const r = Math.round(radiusMeters);
-  const { amenities, shops } = getTagFiltersForScope(scope);
+  const { amenities, shops, includeLeisureDance } = getTagFiltersForScope(scope);
 
   const lines: string[] = [];
   for (const val of amenities) {
@@ -408,6 +507,10 @@ function buildOverpassQuery(
   for (const val of shops) {
     lines.push(`  node["shop"="${val}"](around:${r},${lat},${lon});`);
     lines.push(`  way["shop"="${val}"](around:${r},${lat},${lon});`);
+  }
+  if (includeLeisureDance) {
+    lines.push(`  node["leisure"="dance"](around:${r},${lat},${lon});`);
+    lines.push(`  way["leisure"="dance"](around:${r},${lat},${lon});`);
   }
 
   return `
@@ -427,7 +530,7 @@ function buildQLeverQuery(
 ): string {
   const radiusKm = (radiusMeters / 1000).toFixed(2);
   const limit = 4000;
-  const { amenities, shops } = getTagFiltersForScope(scope);
+  const { amenities, shops, includeLeisureDance } = getTagFiltersForScope(scope);
 
   const branches: string[] = [];
   if (amenities.length > 0) {
@@ -444,6 +547,12 @@ function buildQLeverQuery(
     VALUES ?shop { ${vals} }
   }`);
   }
+  if (includeLeisureDance) {
+    branches.push(`{
+    ?osm osmkey:leisure ?leisure .
+    VALUES ?leisure { "dance" }
+  }`);
+  }
 
   const filterClause = branches.join(' UNION ');
 
@@ -451,7 +560,7 @@ function buildQLeverQuery(
 PREFIX osmkey: <https://www.openstreetmap.org/wiki/Key:>
 PREFIX geo: <http://www.opengis.net/ont/geosparql#>
 PREFIX geof: <http://www.opengis.net/def/function/geosparql/>
-SELECT ?osm ?name ?altName ?brand ?website ?amenity ?shop ?oh ?street ?housenumber ?barTag ?cuisine ?drinkAlcohol ?drinkBeer ?drinkCraftBeer ?drinkDraftBeer ?drinkWine ?brewery ?microbrewery ?wkt WHERE {
+SELECT ?osm ?name ?altName ?brand ?website ?amenity ?leisure ?shop ?oh ?street ?housenumber ?barTag ?cuisine ?drinkAlcohol ?drinkBeer ?drinkCraftBeer ?drinkDraftBeer ?drinkWine ?brewery ?microbrewery ?dance ?liveMusic ?nightclubTag ?wkt WHERE {
   ?osm geo:hasGeometry/geo:asWKT ?wkt .
   FILTER(geof:distance(?wkt, "POINT(${lon} ${lat})"^^geo:wktLiteral) <= ${radiusKm})
   ${filterClause}
@@ -471,6 +580,9 @@ SELECT ?osm ?name ?altName ?brand ?website ?amenity ?shop ?oh ?street ?housenumb
   OPTIONAL { ?osm <https://www.openstreetmap.org/wiki/Key:drink:wine> ?drinkWine . }
   OPTIONAL { ?osm osmkey:brewery ?brewery . }
   OPTIONAL { ?osm osmkey:microbrewery ?microbrewery . }
+  OPTIONAL { ?osm osmkey:dance ?dance . }
+  OPTIONAL { ?osm osmkey:live_music ?liveMusic . }
+  OPTIONAL { ?osm osmkey:nightclub ?nightclubTag . }
 }
 LIMIT ${limit}
 `.trim();
@@ -574,23 +686,32 @@ async function fetchFromOverpassEndpoint(
       if (typeof elLat !== 'number' || typeof elLon !== 'number') continue;
       const tags = el.tags ?? {};
 
-      const classification = resolveVenueClassification(tags.amenity, tags.shop, {
-        name: tags.name,
-        altName: tags.alt_name,
-        website: tags.website ?? tags['contact:website'],
-        barTag: tags.bar,
-        cuisine: tags.cuisine,
-        drinkAlcohol: tags['drink:alcohol'],
-        drinkBeer: tags['drink:beer'],
-        drinkCraftBeer: tags['drink:craft_beer'],
-        drinkDraftBeer: tags['drink:draft_beer'],
-        drinkDraughtBeer: tags['drink:draught_beer'],
-        drinkWine: tags['drink:wine'],
-        brewery: tags.brewery,
-        microbrewery: tags.microbrewery,
-        realAle: tags.real_ale,
-        cask: tags.cask,
-      });
+      const classification = resolveVenueClassification(
+        tags.amenity,
+        tags.shop,
+        tags.leisure,
+        {
+          name: tags.name,
+          altName: tags.alt_name,
+          website: tags.website ?? tags['contact:website'],
+          barTag: tags.bar,
+          cuisine: tags.cuisine,
+          drinkAlcohol: tags['drink:alcohol'],
+          drinkBeer: tags['drink:beer'],
+          drinkCraftBeer: tags['drink:craft_beer'],
+          drinkDraftBeer: tags['drink:draft_beer'],
+          drinkDraughtBeer: tags['drink:draught_beer'],
+          drinkWine: tags['drink:wine'],
+          brewery: tags.brewery,
+          microbrewery: tags.microbrewery,
+          dance: tags.dance,
+          liveMusic: tags.live_music,
+          nightclubTag: tags.nightclub,
+          openingHoursRaw: tags.opening_hours,
+          realAle: tags.real_ale,
+          cask: tags.cask,
+        }
+      );
 
       if (!classification) continue;
 
@@ -630,7 +751,7 @@ async function fetchFromQLever(
   const { signal, cleanup } = combineSignals(parentSignal, timeoutMs);
   try {
     const sparql = buildQLeverQuery(lat, lon, radiusMeters, scope);
-    const response = await fetch(QLEVER_OSM_ENDPOINT, {
+    let response = await fetch(QLEVER_OSM_ENDPOINT, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/x-www-form-urlencoded',
@@ -639,6 +760,32 @@ async function fetchFromQLever(
       body: `query=${encodeURIComponent(sparql)}`,
       signal,
     });
+
+    if (
+      (response.status === 429 || response.status === 503 || response.status === 504) &&
+      !signal.aborted
+    ) {
+      await new Promise<void>((resolve, reject) => {
+        const timer = window.setTimeout(resolve, 1200);
+        signal.addEventListener(
+          'abort',
+          () => {
+            window.clearTimeout(timer);
+            reject(new DOMException('Aborted', 'AbortError'));
+          },
+          { once: true }
+        );
+      });
+      response = await fetch(QLEVER_OSM_ENDPOINT, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/x-www-form-urlencoded',
+          Accept: 'application/sparql-results+json',
+        },
+        body: `query=${encodeURIComponent(sparql)}`,
+        signal,
+      });
+    }
 
     if (!response.ok) {
       throw new Error(`QLever HTTP ${response.status}`);
@@ -662,6 +809,7 @@ async function fetchFromQLever(
       const classification = resolveVenueClassification(
         row.amenity?.value,
         row.shop?.value,
+        row.leisure?.value,
         {
           name: row.name?.value,
           altName: row.altName?.value,
@@ -675,6 +823,10 @@ async function fetchFromQLever(
           drinkWine: row.drinkWine?.value,
           brewery: row.brewery?.value,
           microbrewery: row.microbrewery?.value,
+          dance: row.dance?.value,
+          liveMusic: row.liveMusic?.value,
+          nightclubTag: row.nightclubTag?.value,
+          openingHoursRaw: row.oh?.value,
         }
       );
 

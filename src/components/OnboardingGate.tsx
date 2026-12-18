@@ -71,15 +71,15 @@ export function OnboardingGate({
               isNight ? 'text-[#F3F3F1]' : 'text-[#111317]'
             }`}
           >
-            Closest open beer bar, club, or drink
+            Closest open beer bar, dance spot, or drink
           </h1>
           <p
             className={`mt-2.5 text-sm leading-relaxed ${
               isNight ? 'text-[#9CA0A8]' : 'text-[#6E7178]'
             }`}
           >
-            Point-and-walk bearing navigation to nearby beer bars, pubs, nightclubs,
-            and bottle shops using live GPS and OpenStreetMap hours.
+            Point-and-walk bearing navigation to nearby beer bars, pubs, dance bars,
+            clubs, and bottle shops using live GPS and OpenStreetMap hours.
           </p>
 
           {compassDenied && (

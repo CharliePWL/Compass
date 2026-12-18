@@ -7,6 +7,7 @@ interface CompassDialProps {
   bearingDegrees: number | null;
   headingDegrees: number | null;
   distanceMeters: number | null;
+  nearbyBearings?: number[];
   hasTarget: boolean;
   isLoading: boolean;
   hasSensorHeading: boolean;
@@ -37,6 +38,7 @@ export function CompassDial({
   bearingDegrees,
   headingDegrees,
   distanceMeters,
+  nearbyBearings = [],
   hasTarget,
   isLoading,
   hasSensorHeading,
@@ -164,6 +166,21 @@ export function CompassDial({
           >
             W
           </span>
+
+          {/* Subtle peripheral dots showing direction of #2-#5 alternatives */}
+          {nearbyBearings.map((deg, idx) => (
+            <div
+              key={`${idx}-${Math.round(deg)}`}
+              className="absolute inset-0 flex justify-center"
+              style={{ transform: `rotate(${deg}deg)` }}
+            >
+              <span
+                className={`mt-6.5 h-1.5 w-1.5 rounded-full ${
+                  isNight ? 'bg-white/30' : 'bg-[#111317]/25'
+                }`}
+              />
+            </div>
+          ))}
         </div>
 
         {/* Geometric pointer */}

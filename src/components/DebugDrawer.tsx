@@ -89,6 +89,16 @@ export function DebugDrawer({
 
   if (!open) return null;
 
+  const isNight = theme === 'night';
+  const surfaceCard = isNight
+    ? 'border-white/[0.08] bg-[#171A21]'
+    : 'border-black/[0.06] bg-white';
+  const subtlePill = isNight
+    ? 'border-white/[0.08] bg-[#111317] text-[#F3F3F1] hover:bg-[#232730]'
+    : 'border-black/[0.06] bg-[#F3F3F1] text-[#111317] hover:bg-[#E7E7E4]';
+  const mutedText = isNight ? 'text-[#8E929B]' : 'text-[#6E7178]';
+  const primaryText = isNight ? 'text-[#F3F3F1]' : 'text-[#111317]';
+
   const handleApplyCoords = (e: React.FormEvent) => {
     e.preventDefault();
     const parsedLat = Number.parseFloat(latInput);
@@ -119,30 +129,46 @@ export function DebugDrawer({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-[#111317]/60 p-0 sm:p-4">
-      <div className="w-full max-w-md max-h-[90dvh] overflow-y-auto rounded-t-[28px] sm:rounded-[28px] border border-black/[0.08] bg-[#F3F3F1] p-5 safe-pb">
+    <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-[#090A0D]/70 p-0 sm:p-4">
+      <div
+        className={`w-full max-w-md max-h-[90dvh] overflow-y-auto rounded-t-[28px] sm:rounded-[28px] border p-5 safe-pb ${
+          isNight
+            ? 'border-white/10 bg-[#111317] text-[#F3F3F1]'
+            : 'border-black/[0.08] bg-[#F3F3F1] text-[#111317]'
+        }`}
+      >
         {/* Header */}
-        <div className="flex items-center justify-between border-b border-black/[0.06] pb-3">
-          <h2 className="text-base font-semibold text-[#111317]">
+        <div
+          className={`flex items-center justify-between border-b pb-3 ${
+            isNight ? 'border-white/[0.08]' : 'border-black/[0.06]'
+          }`}
+        >
+          <h2 className={`text-base font-semibold ${primaryText}`}>
             Demo &amp; Diagnostics
           </h2>
           <button
             type="button"
             onClick={onClose}
             aria-label="Close debug drawer"
-            className="flex h-8 w-8 items-center justify-center rounded-full border border-black/[0.07] bg-white text-[#111317] hover:bg-[#EAEAE6] cursor-pointer"
+            className={`flex h-8 w-8 items-center justify-center rounded-full border cursor-pointer ${
+              isNight
+                ? 'border-white/10 bg-[#171A21] text-[#F3F3F1] hover:bg-[#232730]'
+                : 'border-black/[0.07] bg-white text-[#111317] hover:bg-[#EAEAE6]'
+            }`}
           >
             <X className="h-4 w-4" />
           </button>
         </div>
 
         {/* Demo Mode Toggle */}
-        <div className="mt-3.5 flex items-center justify-between rounded-[20px] border border-black/[0.06] bg-white px-4 py-3">
+        <div
+          className={`mt-3.5 flex items-center justify-between rounded-[20px] border px-4 py-3 ${surfaceCard}`}
+        >
           <div>
-            <div className="text-sm font-semibold text-[#111317]">
+            <div className={`text-sm font-semibold ${primaryText}`}>
               Simulate GPS &amp; Compass
             </div>
-            <div className="text-xs text-[#6E7178]">
+            <div className={`text-xs ${mutedText}`}>
               Override sensors for testing
             </div>
           </div>
@@ -156,7 +182,7 @@ export function DebugDrawer({
               onToggleDemo(next);
             }}
             className={`relative h-6 w-11 shrink-0 rounded-full transition-colors cursor-pointer ${
-              demoEnabled ? 'bg-[#FF3B30]' : 'bg-[#D6D7DA]'
+              demoEnabled ? 'bg-[#FF3B30]' : isNight ? 'bg-[#363A44]' : 'bg-[#D6D7DA]'
             }`}
           >
             <span
@@ -168,15 +194,17 @@ export function DebugDrawer({
         </div>
 
         {/* Simulated Heading Slider */}
-        <div className="mt-2.5 rounded-[20px] border border-black/[0.06] bg-white p-4">
+        <div className={`mt-2.5 rounded-[20px] border p-4 ${surfaceCard}`}>
           <div className="flex items-center justify-between">
             <label
               htmlFor="demo-heading-slider"
-              className="text-xs font-medium text-[#6E7178]"
+              className={`text-xs font-medium ${mutedText}`}
             >
               Simulated Heading
             </label>
-            <span className="font-mono text-sm font-semibold text-[#111317] tabular-nums">
+            <span
+              className={`font-mono text-sm font-semibold tabular-nums ${primaryText}`}
+            >
               {Math.round(demoHeading)}°
             </span>
           </div>
@@ -210,7 +238,7 @@ export function DebugDrawer({
                   setAutoSpin(false);
                   onChangeDemoHeading(btn.val);
                 }}
-                className="flex-1 rounded-full border border-black/[0.06] bg-[#F3F3F1] py-1.5 font-mono text-[11px] text-[#111317] hover:bg-[#E7E7E4] cursor-pointer"
+                className={`flex-1 rounded-full border py-1.5 font-mono text-[11px] cursor-pointer ${subtlePill}`}
               >
                 {btn.label}
               </button>
@@ -225,7 +253,7 @@ export function DebugDrawer({
               className={`rounded-full px-3 py-1.5 text-[11px] font-semibold cursor-pointer ${
                 autoSpin
                   ? 'bg-[#FF3B30] text-white'
-                  : 'border border-black/[0.06] bg-[#F3F3F1] text-[#111317] hover:bg-[#E7E7E4]'
+                  : `border ${subtlePill}`
               }`}
             >
               {autoSpin ? 'Stop' : 'Spin'}
@@ -235,7 +263,7 @@ export function DebugDrawer({
 
         {/* City Presets */}
         <div className="mt-3.5">
-          <div className="mb-1.5 text-xs font-medium text-[#6E7178]">
+          <div className={`mb-1.5 text-xs font-medium ${mutedText}`}>
             City Presets
           </div>
           <div className="flex flex-wrap gap-1.5">
@@ -258,8 +286,12 @@ export function DebugDrawer({
                   }}
                   className={`rounded-full px-3 py-1.5 text-xs font-medium transition-colors cursor-pointer ${
                     isSelected
-                      ? 'bg-[#111317] font-semibold text-white'
-                      : 'border border-black/[0.06] bg-white text-[#555860] hover:text-[#111317]'
+                      ? isNight
+                        ? 'bg-[#F3F3F1] font-semibold text-[#111317]'
+                        : 'bg-[#111317] font-semibold text-white'
+                      : isNight
+                        ? 'border border-white/[0.08] bg-[#171A21] text-[#9CA0A8] hover:text-[#F3F3F1]'
+                        : 'border border-black/[0.06] bg-white text-[#555860] hover:text-[#111317]'
                   }`}
                 >
                   {preset.name}
@@ -270,12 +302,16 @@ export function DebugDrawer({
         </div>
 
         {/* Simulated Movement Stepper */}
-        <div className="mt-3 rounded-[20px] border border-black/[0.06] bg-white p-3.5">
+        <div className={`mt-3 rounded-[20px] border p-3.5 ${surfaceCard}`}>
           <div className="flex items-center justify-between">
-            <span className="text-xs font-medium text-[#6E7178]">
+            <span className={`text-xs font-medium ${mutedText}`}>
               Move Simulated GPS
             </span>
-            <div className="flex rounded-full bg-[#F3F3F1] p-0.5">
+            <div
+              className={`flex rounded-full p-0.5 ${
+                isNight ? 'bg-[#111317]' : 'bg-[#F3F3F1]'
+              }`}
+            >
               {([100, 250] as const).map((dist) => (
                 <button
                   key={dist}
@@ -283,8 +319,10 @@ export function DebugDrawer({
                   onClick={() => setStepMeters(dist)}
                   className={`rounded-full px-2.5 py-0.5 font-mono text-[11px] cursor-pointer ${
                     stepMeters === dist
-                      ? 'bg-[#111317] text-white font-semibold'
-                      : 'text-[#6E7178] hover:text-[#111317]'
+                      ? isNight
+                        ? 'bg-[#F3F3F1] text-[#111317] font-semibold'
+                        : 'bg-[#111317] text-white font-semibold'
+                      : mutedText
                   }`}
                 >
                   {dist}m
@@ -297,28 +335,28 @@ export function DebugDrawer({
             <button
               type="button"
               onClick={() => handleStep(stepMeters, 0)}
-              className="rounded-full border border-black/[0.06] bg-[#F3F3F1] py-2 font-mono text-xs text-[#111317] hover:bg-[#E7E7E4] cursor-pointer"
+              className={`rounded-full border py-2 font-mono text-xs cursor-pointer ${subtlePill}`}
             >
               ↑ N
             </button>
             <button
               type="button"
               onClick={() => handleStep(-stepMeters, 0)}
-              className="rounded-full border border-black/[0.06] bg-[#F3F3F1] py-2 font-mono text-xs text-[#111317] hover:bg-[#E7E7E4] cursor-pointer"
+              className={`rounded-full border py-2 font-mono text-xs cursor-pointer ${subtlePill}`}
             >
               ↓ S
             </button>
             <button
               type="button"
               onClick={() => handleStep(0, stepMeters)}
-              className="rounded-full border border-black/[0.06] bg-[#F3F3F1] py-2 font-mono text-xs text-[#111317] hover:bg-[#E7E7E4] cursor-pointer"
+              className={`rounded-full border py-2 font-mono text-xs cursor-pointer ${subtlePill}`}
             >
               → E
             </button>
             <button
               type="button"
               onClick={() => handleStep(0, -stepMeters)}
-              className="rounded-full border border-black/[0.06] bg-[#F3F3F1] py-2 font-mono text-xs text-[#111317] hover:bg-[#E7E7E4] cursor-pointer"
+              className={`rounded-full border py-2 font-mono text-xs cursor-pointer ${subtlePill}`}
             >
               ← W
             </button>
@@ -333,7 +371,11 @@ export function DebugDrawer({
             value={latInput}
             onChange={(e) => setLatInput(e.target.value)}
             placeholder="Lat"
-            className="col-span-2 rounded-full border border-black/[0.08] bg-white px-3.5 py-2 font-mono text-xs text-[#111317] focus:border-[#111317] focus:outline-none"
+            className={`col-span-2 rounded-full border px-3.5 py-2 font-mono text-xs focus:outline-none ${
+              isNight
+                ? 'border-white/10 bg-[#171A21] text-[#F3F3F1] focus:border-white/40'
+                : 'border-black/[0.08] bg-white text-[#111317] focus:border-[#111317]'
+            }`}
           />
           <input
             type="text"
@@ -341,21 +383,31 @@ export function DebugDrawer({
             value={lonInput}
             onChange={(e) => setLonInput(e.target.value)}
             placeholder="Lon"
-            className="col-span-2 rounded-full border border-black/[0.08] bg-white px-3.5 py-2 font-mono text-xs text-[#111317] focus:border-[#111317] focus:outline-none"
+            className={`col-span-2 rounded-full border px-3.5 py-2 font-mono text-xs focus:outline-none ${
+              isNight
+                ? 'border-white/10 bg-[#171A21] text-[#F3F3F1] focus:border-white/40'
+                : 'border-black/[0.08] bg-white text-[#111317] focus:border-[#111317]'
+            }`}
           />
           <button
             type="submit"
-            className="col-span-1 rounded-full bg-[#111317] text-xs font-semibold text-white hover:bg-[#272B33] cursor-pointer"
+            className={`col-span-1 rounded-full text-xs font-semibold cursor-pointer ${
+              isNight
+                ? 'bg-[#F3F3F1] text-[#111317] hover:bg-white'
+                : 'bg-[#111317] text-white hover:bg-[#272B33]'
+            }`}
           >
             Set
           </button>
         </form>
 
         {/* Telemetry Readout */}
-        <div className="mt-3 rounded-[20px] border border-black/[0.06] bg-white p-3.5 font-mono text-[11px] text-[#6E7178] space-y-1.5 tabular-nums">
+        <div
+          className={`mt-3 rounded-[20px] border p-3.5 font-mono text-[11px] space-y-1.5 tabular-nums ${surfaceCard} ${mutedText}`}
+        >
           <div className="flex justify-between">
             <span>Coords ({demoEnabled ? 'DEMO' : 'GPS'})</span>
-            <span className="font-medium text-[#111317]">
+            <span className={`font-medium ${primaryText}`}>
               {liveCoords
                 ? `${liveCoords.lat.toFixed(5)}, ${liveCoords.lon.toFixed(5)}`
                 : 'None'}
@@ -363,38 +415,38 @@ export function DebugDrawer({
           </div>
           <div className="flex justify-between">
             <span>Heading ({compassSource})</span>
-            <span className="font-medium text-[#111317]">
+            <span className={`font-medium ${primaryText}`}>
               {activeHeading !== null ? `${activeHeading.toFixed(1)}°` : 'Unavailable'}
             </span>
           </div>
           <div className="flex justify-between">
             <span>Target Bearing</span>
-            <span className="font-medium text-[#111317]">
+            <span className={`font-medium ${primaryText}`}>
               {targetBar ? `${targetBar.bearingDegrees.toFixed(1)}°` : '—'}
             </span>
           </div>
           <div className="flex justify-between">
             <span>Venues</span>
-            <span className="font-medium text-[#111317]">
+            <span className={`font-medium ${primaryText}`}>
               {totalFetched} cached · {categoryCount} cat · {openCount} open (
               {(searchRadiusMeters / 1000).toFixed(1)} km)
             </span>
           </div>
           <div className="flex justify-between">
             <span>Last Check / API Sync</span>
-            <span className="font-medium text-[#111317]">
+            <span className={`font-medium ${primaryText}`}>
               {formatClock(lastCheckedAt)} / {formatClock(lastFetchedAt)}
             </span>
           </div>
           <div className="flex justify-between">
             <span>Moved From Fetch</span>
-            <span className="font-medium text-[#111317]">
+            <span className={`font-medium ${primaryText}`}>
               {movedSinceFetchMeters !== null ? `${Math.round(movedSinceFetchMeters)} m` : '—'}
             </span>
           </div>
           <div className="flex justify-between">
             <span>Target Lock</span>
-            <span className="font-medium text-[#111317]">
+            <span className={`font-medium ${primaryText}`}>
               {isManualLocked ? `MANUAL (${lockRemainingSeconds}s)` : 'AUTO (CLOSEST)'}
             </span>
           </div>
@@ -403,7 +455,7 @@ export function DebugDrawer({
             <button
               type="button"
               onClick={onToggleTheme}
-              className="rounded-full border border-black/[0.08] bg-[#F3F3F1] px-2.5 py-0.5 text-[11px] font-semibold text-[#111317] hover:bg-[#E7E7E4] cursor-pointer"
+              className={`rounded-full border px-2.5 py-0.5 text-[11px] font-semibold cursor-pointer ${subtlePill}`}
             >
               {theme === 'night' ? 'Night' : 'Light'} (Switch)
             </button>

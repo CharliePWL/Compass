@@ -43,19 +43,19 @@ const THEME_STORAGE_KEY = 'bar-compass:theme';
 
 const CATEGORY_TABS: { id: VenueCategory; label: string }[] = [
   { id: 'bars', label: 'Bars / Pubs' },
-  { id: 'clubs', label: 'Clubs' },
+  { id: 'dance', label: 'Dance' },
   { id: 'alcohol', label: 'Any Alcohol' },
 ];
 
 const CATEGORY_EMPTY_LABEL: Record<VenueCategory, string> = {
   bars: 'beer bars or pubs',
-  clubs: 'nightclubs',
+  dance: 'dance bars or clubs',
   alcohol: 'alcohol venues',
 };
 
 const CATEGORY_LIST_TITLE: Record<VenueCategory, string> = {
   bars: 'Beer Bars & Pubs',
-  clubs: 'Nightclubs',
+  dance: 'Dance Bars & Clubs',
   alcohol: 'Alcohol Venues',
 };
 
@@ -190,6 +190,14 @@ export default function App() {
           setBars(cached.bars);
           setIsFromCache(true);
           setLastCheckedAt(startedAt);
+        } else {
+          // Clear stale venues from any distant previous city while fetching
+          setBars((prev) => {
+            if (prev.length === 0) return prev;
+            const firstDist = haversineDistanceMeters(lat, lon, prev[0].lat, prev[0].lon);
+            return firstDist > 6000 ? [] : prev;
+          });
+          setIsFromCache(false);
         }
       }
 
@@ -427,6 +435,14 @@ export default function App() {
 
   const activeIndex = hasValidManualLock ? lockedIndexInMatching : 0;
   const targetBar = displayedBars[activeIndex] ?? null;
+  const nearbyBearings = useMemo(
+    () =>
+      displayedBars
+        .filter((b) => b.id !== targetBar?.id)
+        .slice(0, 4)
+        .map((b) => b.bearingDegrees),
+    [displayedBars, targetBar?.id]
+  );
 
   // Subtle tactile haptic when rotating onto target or arriving within 25m
   useEffect(() => {
@@ -747,6 +763,7 @@ export default function App() {
               bearingDegrees={targetBar?.bearingDegrees ?? null}
               headingDegrees={heading}
               distanceMeters={targetBar?.distanceMeters ?? null}
+              nearbyBearings={nearbyBearings}
               hasTarget={targetBar !== null}
               isLoading={isLoading}
               hasSensorHeading={heading !== null}

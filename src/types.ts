@@ -1,6 +1,6 @@
 export type OpenStatus = 'open' | 'closed' | 'unknown';
 
-export type VenueCategory = 'bars' | 'clubs' | 'alcohol';
+export type VenueCategory = 'bars' | 'dance' | 'alcohol';
 
 export type ThemeMode = 'light' | 'night';
 
