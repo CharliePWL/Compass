@@ -19,6 +19,7 @@ interface UseCompassOptions {
 
 export function useCompass({ demoHeading }: UseCompassOptions) {
   const [liveHeading, setLiveHeading] = useState<number | null>(null);
+  const [accuracy, setAccuracy] = useState<number | null>(null);
   const [source, setSource] = useState<CompassSource>('none');
   const [permission, setPermission] = useState<CompassPermission>('idle');
   const [listening, setListening] = useState(false);
@@ -56,19 +57,25 @@ export function useCompass({ demoHeading }: UseCompassOptions) {
   useEffect(() => {
     if (!listening || demoHeading !== null) return;
 
-    const updateHeading = (raw: number, nextSource: CompassSource) => {
+    const updateHeading = (
+      raw: number,
+      nextSource: CompassSource,
+      nextAccuracy?: number
+    ) => {
       const normalized = normalizeDegrees(raw);
       if (smoothedHeadingRef.current === null) {
         smoothedHeadingRef.current = normalized;
       } else {
         const delta = shortestAngleDelta(smoothedHeadingRef.current, normalized);
-        // Smooth out micro-jitter while preserving responsive turns across 0/360
         smoothedHeadingRef.current = normalizeDegrees(
           smoothedHeadingRef.current + delta * 0.35
         );
       }
       setLiveHeading(smoothedHeadingRef.current);
       setSource(nextSource);
+      if (typeof nextAccuracy === 'number' && !Number.isNaN(nextAccuracy)) {
+        setAccuracy(nextAccuracy);
+      }
     };
 
     const getScreenAngle = (): number => {
@@ -80,9 +87,12 @@ export function useCompass({ demoHeading }: UseCompassOptions) {
 
     const handleAbsoluteOrientation = (event: Event) => {
       const ev = event as IOSDeviceOrientationEvent;
-      if (typeof ev.webkitCompassHeading === 'number' && !Number.isNaN(ev.webkitCompassHeading)) {
+      if (
+        typeof ev.webkitCompassHeading === 'number' &&
+        !Number.isNaN(ev.webkitCompassHeading)
+      ) {
         hasAbsoluteRef.current = true;
-        updateHeading(ev.webkitCompassHeading, 'ios');
+        updateHeading(ev.webkitCompassHeading, 'ios', ev.webkitCompassAccuracy);
         return;
       }
       if (typeof ev.alpha === 'number' && !Number.isNaN(ev.alpha)) {
@@ -95,13 +105,14 @@ export function useCompass({ demoHeading }: UseCompassOptions) {
     const handleOrientation = (event: Event) => {
       const ev = event as IOSDeviceOrientationEvent;
 
-      // iOS Safari provides webkitCompassHeading directly (clockwise from true/magnetic north)
-      if (typeof ev.webkitCompassHeading === 'number' && !Number.isNaN(ev.webkitCompassHeading)) {
-        updateHeading(ev.webkitCompassHeading, 'ios');
+      if (
+        typeof ev.webkitCompassHeading === 'number' &&
+        !Number.isNaN(ev.webkitCompassHeading)
+      ) {
+        updateHeading(ev.webkitCompassHeading, 'ios', ev.webkitCompassAccuracy);
         return;
       }
 
-      // Skip relative fallback if deviceorientationabsolute is actively providing headings
       if (hasAbsoluteRef.current && !ev.absolute) {
         return;
       }
@@ -124,14 +135,21 @@ export function useCompass({ demoHeading }: UseCompassOptions) {
   if (demoHeading !== null) {
     return {
       heading: normalizeDegrees(demoHeading),
+      accuracy: 5,
+      needsCalibration: false,
       source: 'demo' as CompassSource,
       permission,
       requestPermission,
     };
   }
 
+  const needsCalibration =
+    source === 'ios' && accuracy !== null && (accuracy < 0 || accuracy > 25);
+
   return {
     heading: liveHeading,
+    accuracy,
+    needsCalibration,
     source,
     permission,
     requestPermission,

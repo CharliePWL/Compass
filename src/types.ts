@@ -2,6 +2,8 @@ export type OpenStatus = 'open' | 'closed' | 'unknown';
 
 export type VenueCategory = 'bars' | 'clubs' | 'alcohol';
 
+export type ThemeMode = 'light' | 'night';
+
 export interface Coordinates {
   lat: number;
   lon: number;
@@ -31,4 +33,5 @@ export interface FetchBarsResult {
   bars: BarPlace[];
   radiusMeters: number;
   fetchedAt: number;
+  fromCache?: boolean;
 }

@@ -1,13 +1,17 @@
 import { useState } from 'react';
 import { Compass } from 'lucide-react';
+import type { ThemeMode } from '../types';
 import { formatBearingCardinal, normalizeDegrees, shortestAngleDelta } from '../utils/geo';
 
 interface CompassDialProps {
   bearingDegrees: number | null;
   headingDegrees: number | null;
+  distanceMeters: number | null;
   hasTarget: boolean;
   isLoading: boolean;
   hasSensorHeading: boolean;
+  needsCalibration: boolean;
+  theme: ThemeMode;
 }
 
 function useContinuousAngle(targetDeg: number): number {
@@ -32,10 +36,14 @@ function useContinuousAngle(targetDeg: number): number {
 export function CompassDial({
   bearingDegrees,
   headingDegrees,
+  distanceMeters,
   hasTarget,
   isLoading,
   hasSensorHeading,
+  needsCalibration,
+  theme,
 }: CompassDialProps) {
+  const isNight = theme === 'night';
   const effectiveHeading = headingDegrees ?? 0;
   const rawArrowAngle =
     bearingDegrees !== null ? normalizeDegrees(bearingDegrees - effectiveHeading) : 0;
@@ -46,28 +54,57 @@ export function CompassDial({
   const relativeDiff =
     bearingDegrees !== null ? Math.abs(shortestAngleDelta(rawArrowAngle, 0)) : 180;
   const isAligned = hasTarget && relativeDiff <= 15;
+  const isArrived = hasTarget && distanceMeters !== null && distanceMeters < 25;
 
   const ticks = Array.from({ length: 60 }, (_, i) => i * 6);
 
   return (
-    <div className="relative flex h-full w-full flex-col items-center justify-center rounded-[24px] border border-black/[0.06] bg-white px-4 py-2.5 select-none">
+    <div
+      className={`relative flex h-full w-full flex-col items-center justify-center rounded-[24px] border px-4 py-2.5 select-none transition-colors ${
+        isNight
+          ? 'border-white/[0.08] bg-[#171A21]'
+          : 'border-black/[0.06] bg-white'
+      }`}
+    >
       {/* Top index notch */}
       <div className="mb-1.5 flex flex-col items-center">
         <div
           className={`h-2 w-0.5 rounded-full transition-colors duration-150 ${
-            isAligned ? 'bg-[#FF3B30]' : hasTarget ? 'bg-[#111317]' : 'bg-[#D0D1D4]'
+            isAligned || isArrived
+              ? 'bg-[#FF3B30]'
+              : hasTarget
+                ? isNight
+                  ? 'bg-[#F3F3F1]'
+                  : 'bg-[#111317]'
+                : isNight
+                  ? 'bg-[#363A44]'
+                  : 'bg-[#D0D1D4]'
           }`}
         />
       </div>
 
       {/* Circular instrument dial */}
       <div
-        className={`relative flex h-[clamp(11.5rem,30dvh,17rem)] w-[clamp(11.5rem,30dvh,17rem)] items-center justify-center rounded-full border bg-[#F7F7F5] transition-colors duration-150 ${
-          isAligned ? 'border-[#111317]' : 'border-[#E3E3DF]'
+        className={`relative flex h-[clamp(11.5rem,30dvh,17rem)] w-[clamp(11.5rem,30dvh,17rem)] items-center justify-center rounded-full border transition-colors duration-150 ${
+          isNight
+            ? isArrived
+              ? 'border-[#FF453A] bg-[#12141A]'
+              : isAligned
+                ? 'border-[#F3F3F1]/80 bg-[#12141A]'
+                : 'border-white/[0.09] bg-[#12141A]'
+            : isArrived
+              ? 'border-[#FF3B30] bg-[#F7F7F5]'
+              : isAligned
+                ? 'border-[#111317] bg-[#F7F7F5]'
+                : 'border-[#E3E3DF] bg-[#F7F7F5]'
         }`}
       >
         {/* Inner hairline ring */}
-        <div className="pointer-events-none absolute inset-6 rounded-full border border-black/[0.05]" />
+        <div
+          className={`pointer-events-none absolute inset-6 rounded-full border ${
+            isNight ? 'border-white/[0.05]' : 'border-black/[0.05]'
+          }`}
+        />
 
         {/* Rotating precision bezel */}
         <div
@@ -86,10 +123,14 @@ export function CompassDial({
                 <div
                   className={
                     isMajor
-                      ? 'mt-2 h-2.5 w-px bg-[#111317]'
+                      ? isNight
+                        ? 'mt-2 h-2.5 w-px bg-[#F3F3F1]'
+                        : 'mt-2 h-2.5 w-px bg-[#111317]'
                       : isMedium
                         ? 'mt-2 h-1.5 w-px bg-[#8A8D94]'
-                        : 'mt-2.5 h-1 w-px bg-[#DCDCD7]'
+                        : isNight
+                          ? 'mt-2.5 h-1 w-px bg-white/15'
+                          : 'mt-2.5 h-1 w-px bg-[#DCDCD7]'
                   }
                 />
               </div>
@@ -98,7 +139,9 @@ export function CompassDial({
 
           {/* Upright cardinal typography */}
           <span
-            className="absolute top-5 left-1/2 -translate-x-1/2 text-[11px] font-bold tracking-widest text-[#111317] transition-transform duration-150 ease-out"
+            className={`absolute top-5 left-1/2 -translate-x-1/2 text-[11px] font-bold tracking-widest transition-transform duration-150 ease-out ${
+              isNight ? 'text-[#F3F3F1]' : 'text-[#111317]'
+            }`}
             style={{ transform: `rotate(${-continuousDial}deg)` }}
           >
             N
@@ -131,7 +174,10 @@ export function CompassDial({
           >
             <svg viewBox="0 0 200 200" className="h-[74%] w-[74%] overflow-visible">
               {/* Neutral counterweight tail */}
-              <polygon points="100,158 106,100 100,108 94,100" fill="#B8BAC0" />
+              <polygon
+                points="100,158 106,100 100,108 94,100"
+                fill={isNight ? '#444954' : '#B8BAC0'}
+              />
 
               {/* Flat red instrument needle */}
               <polygon points="100,22 112,102 100,92 88,102" fill="#FF3B30" />
@@ -141,8 +187,8 @@ export function CompassDial({
                 cx="100"
                 cy="100"
                 r="6.5"
-                fill="#FFFFFF"
-                stroke="#111317"
+                fill={isNight ? '#171A21' : '#FFFFFF'}
+                stroke={isNight ? '#F3F3F1' : '#111317'}
                 strokeWidth="2"
               />
             </svg>
@@ -157,17 +203,33 @@ export function CompassDial({
         )}
       </div>
 
-      {/* Clean telemetry line */}
+      {/* Clean telemetry / arrival / calibration line */}
       <div className="mt-2 flex h-5 items-center justify-center">
-        {isAligned && bearingDegrees !== null ? (
-          <span className="font-mono text-xs font-semibold text-[#111317] tabular-nums">
+        {isArrived ? (
+          <span className="font-mono text-xs font-semibold text-[#FF3B30] tabular-nums">
+            Arrived · &lt;25 m
+          </span>
+        ) : needsCalibration ? (
+          <span className="font-mono text-[11px] font-medium text-[#FF3B30]">
+            Wave phone in ∞ to calibrate compass
+          </span>
+        ) : isAligned && bearingDegrees !== null ? (
+          <span
+            className={`font-mono text-xs font-semibold tabular-nums ${
+              isNight ? 'text-[#F3F3F1]' : 'text-[#111317]'
+            }`}
+          >
             Aligned · {Math.round(bearingDegrees)}° {formatBearingCardinal(bearingDegrees)}
           </span>
         ) : hasTarget && bearingDegrees !== null ? (
-          <span className="font-mono text-xs text-[#6E7178] tabular-nums">
+          <span
+            className={`font-mono text-xs tabular-nums ${
+              isNight ? 'text-[#8E929B]' : 'text-[#6E7178]'
+            }`}
+          >
             {hasSensorHeading
               ? `HDG ${Math.round(effectiveHeading)}° · REL ${Math.round(rawArrowAngle)}°`
-              : `Bearing ${Math.round(bearingDegrees)}° ${formatBearingCardinal(bearingDegrees)}`}
+              : `North-up · ${Math.round(bearingDegrees)}° ${formatBearingCardinal(bearingDegrees)}`}
           </span>
         ) : (
           <span className="text-xs text-[#8A8D94]">Waiting for matching venue</span>

@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { X } from 'lucide-react';
 import { DEMO_PRESETS } from '../constants/presets';
 import type { CompassSource } from '../hooks/useCompass';
-import type { BarPlace, Coordinates } from '../types';
+import type { BarPlace, Coordinates, ThemeMode } from '../types';
 import { normalizeDegrees } from '../utils/geo';
 
 interface DebugDrawerProps {
@@ -27,6 +27,8 @@ interface DebugDrawerProps {
   movedSinceFetchMeters: number | null;
   isManualLocked: boolean;
   lockRemainingSeconds: number;
+  theme: ThemeMode;
+  onToggleTheme: () => void;
 }
 
 const EARTH_M_PER_DEG_LAT = 111320;
@@ -62,6 +64,8 @@ export function DebugDrawer({
   movedSinceFetchMeters,
   isManualLocked,
   lockRemainingSeconds,
+  theme,
+  onToggleTheme,
 }: DebugDrawerProps) {
   const [latInput, setLatInput] = useState(() => demoCoords.lat.toFixed(5));
   const [lonInput, setLonInput] = useState(() => demoCoords.lon.toFixed(5));
@@ -393,6 +397,16 @@ export function DebugDrawer({
             <span className="font-medium text-[#111317]">
               {isManualLocked ? `MANUAL (${lockRemainingSeconds}s)` : 'AUTO (CLOSEST)'}
             </span>
+          </div>
+          <div className="flex items-center justify-between pt-1">
+            <span>Theme Mode</span>
+            <button
+              type="button"
+              onClick={onToggleTheme}
+              className="rounded-full border border-black/[0.08] bg-[#F3F3F1] px-2.5 py-0.5 text-[11px] font-semibold text-[#111317] hover:bg-[#E7E7E4] cursor-pointer"
+            >
+              {theme === 'night' ? 'Night' : 'Light'} (Switch)
+            </button>
           </div>
         </div>
       </div>

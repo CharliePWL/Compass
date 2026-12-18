@@ -1,20 +1,37 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowUpRight, RefreshCw, SlidersHorizontal } from 'lucide-react';
+import {
+  ArrowUpRight,
+  Check,
+  Moon,
+  RefreshCw,
+  Share2,
+  SlidersHorizontal,
+  Sun,
+} from 'lucide-react';
 import { BarInfoCard } from './components/BarInfoCard';
 import { CompassDial } from './components/CompassDial';
 import { DebugDrawer } from './components/DebugDrawer';
 import { OnboardingGate } from './components/OnboardingGate';
+import { VenueListSheet } from './components/VenueListSheet';
 import { DEMO_PRESETS } from './constants/presets';
 import { useCompass } from './hooks/useCompass';
 import { useGeolocation } from './hooks/useGeolocation';
+import { useWakeLock } from './hooks/useWakeLock';
 import {
   fetchNearbyBars,
+  getCachedNearbyBars,
   mergeVenueLists,
   recomputeBarMetrics,
   type FetchScope,
 } from './services/overpass';
-import type { BarPlace, Coordinates, VenueCategory } from './types';
-import { getMapsUrl, haversineDistanceMeters } from './utils/geo';
+import type { BarPlace, Coordinates, ThemeMode, VenueCategory } from './types';
+import {
+  getMapsUrl,
+  haversineDistanceMeters,
+  normalizeDegrees,
+  shortestAngleDelta,
+} from './utils/geo';
+import { triggerHaptic } from './utils/haptics';
 
 const INITIAL_RADIUS_M = 1500;
 const EXPANDED_RADIUS_M = 5000;
@@ -22,6 +39,7 @@ const REFETCH_DISTANCE_THRESHOLD_M = 200;
 const REFETCH_INTERVAL_MS = 120_000;
 const RECHECK_INTERVAL_MS = 5_000;
 const MANUAL_LOCK_DURATION_MS = 60_000;
+const THEME_STORAGE_KEY = 'bar-compass:theme';
 
 const CATEGORY_TABS: { id: VenueCategory; label: string }[] = [
   { id: 'bars', label: 'Bars / Pubs' },
@@ -30,10 +48,27 @@ const CATEGORY_TABS: { id: VenueCategory; label: string }[] = [
 ];
 
 const CATEGORY_EMPTY_LABEL: Record<VenueCategory, string> = {
-  bars: 'bars or pubs',
+  bars: 'beer bars or pubs',
   clubs: 'nightclubs',
   alcohol: 'alcohol venues',
 };
+
+const CATEGORY_LIST_TITLE: Record<VenueCategory, string> = {
+  bars: 'Beer Bars & Pubs',
+  clubs: 'Nightclubs',
+  alcohol: 'Alcohol Venues',
+};
+
+function readInitialTheme(): ThemeMode {
+  if (typeof window === 'undefined') return 'light';
+  try {
+    const saved = window.localStorage.getItem(THEME_STORAGE_KEY);
+    if (saved === 'light' || saved === 'night') return saved;
+  } catch {
+    // Ignore storage read errors
+  }
+  return 'light';
+}
 
 function formatCheckTime(ts: number | null): string {
   if (!ts) return '—';
@@ -45,8 +80,11 @@ function formatCheckTime(ts: number | null): string {
 
 export default function App() {
   const [hasStarted, setHasStarted] = useState(false);
+  const [theme, setTheme] = useState<ThemeMode>(readInitialTheme);
   const [category, setCategory] = useState<VenueCategory>('bars');
   const [openOnly, setOpenOnly] = useState(true);
+  const [listOpen, setListOpen] = useState(false);
+  const [copiedShare, setCopiedShare] = useState(false);
 
   // Manual lock state (tracks venue ID so re-sorting doesn't jump to another venue)
   const [lockedVenueId, setLockedVenueId] = useState<string | null>(null);
@@ -66,6 +104,7 @@ export default function App() {
   // Venues & Overpass fetch state
   const [bars, setBars] = useState<BarPlace[]>([]);
   const [isLoading, setIsLoading] = useState(false);
+  const [isFromCache, setIsFromCache] = useState(false);
   const [fetchError, setFetchError] = useState<string | null>(null);
   const [lastCheckedAt, setLastCheckedAt] = useState<number | null>(null);
   const [lastFetchedAt, setLastFetchedAt] = useState<number | null>(null);
@@ -88,6 +127,25 @@ export default function App() {
   const coordsRef = useRef<Coordinates | null>(null);
   const isLoadingRef = useRef(false);
   const manualLockUntilRef = useRef<number | null>(null);
+  const wasAlignedRef = useRef(false);
+  const lastAlignHapticRef = useRef(0);
+  const arrivedVenueIdRef = useRef<string | null>(null);
+
+  const isNight = theme === 'night';
+
+  useWakeLock(hasStarted);
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(THEME_STORAGE_KEY, theme);
+    } catch {
+      // Ignore storage errors
+    }
+    const metaTheme = document.querySelector('meta[name="theme-color"]');
+    if (metaTheme) {
+      metaTheme.setAttribute('content', theme === 'night' ? '#111317' : '#F3F3F1');
+    }
+  }, [theme]);
 
   const { coords, status: geoStatus, error: geoError, startTracking } =
     useGeolocation({
@@ -96,6 +154,7 @@ export default function App() {
 
   const {
     heading,
+    needsCalibration,
     source: compassSource,
     permission: compassPermission,
     requestPermission,
@@ -124,6 +183,14 @@ export default function App() {
       const startedAt = Date.now();
       if (scope === 'all') {
         lastFetchRef.current = { lat, lon, radius, fetchedAt: startedAt };
+
+        // Instant stale-while-revalidate hydration from recent spatial cache
+        const cached = getCachedNearbyBars(lat, lon, radius, 'all');
+        if (cached && cached.bars.length > 0) {
+          setBars(cached.bars);
+          setIsFromCache(true);
+          setLastCheckedAt(startedAt);
+        }
       }
 
       isLoadingRef.current = true;
@@ -142,6 +209,7 @@ export default function App() {
 
         const now = Date.now();
         const latestCoords = coordsRef.current ?? { lat, lon };
+        setIsFromCache(Boolean(result.fromCache));
 
         if (scope === 'all') {
           lastFetchRef.current = { lat, lon, radius, fetchedAt: now };
@@ -212,6 +280,7 @@ export default function App() {
         : prev
     );
     setLastCheckedAt(now);
+    setNowMs(now);
 
     const movedMeters = haversineDistanceMeters(
       last.lat,
@@ -234,6 +303,7 @@ export default function App() {
       if (!currentCoords) return;
 
       const now = Date.now();
+      setNowMs(now);
       setBars((prev) =>
         prev.length > 0
           ? recomputeBarMetrics(
@@ -358,6 +428,29 @@ export default function App() {
   const activeIndex = hasValidManualLock ? lockedIndexInMatching : 0;
   const targetBar = displayedBars[activeIndex] ?? null;
 
+  // Subtle tactile haptic when rotating onto target or arriving within 25m
+  useEffect(() => {
+    if (!hasStarted || !targetBar || heading === null) {
+      wasAlignedRef.current = false;
+      return;
+    }
+
+    const rawArrowAngle = normalizeDegrees(targetBar.bearingDegrees - heading);
+    const aligned = Math.abs(shortestAngleDelta(rawArrowAngle, 0)) <= 15;
+    const now = Date.now();
+
+    if (aligned && !wasAlignedRef.current && now - lastAlignHapticRef.current > 4000) {
+      triggerHaptic(12);
+      lastAlignHapticRef.current = now;
+    }
+    wasAlignedRef.current = aligned;
+
+    if (targetBar.distanceMeters < 25 && arrivedVenueIdRef.current !== targetBar.id) {
+      arrivedVenueIdRef.current = targetBar.id;
+      triggerHaptic([15, 50, 20]);
+    }
+  }, [hasStarted, targetBar, heading]);
+
   const movedSinceFetchMeters = useMemo(() => {
     if (!coords || !lastFetchCoords) return null;
     return haversineDistanceMeters(
@@ -369,7 +462,7 @@ export default function App() {
   }, [coords, lastFetchCoords]);
 
   const emptyMessage = useMemo(() => {
-    if (fetchError) return fetchError;
+    if (fetchError && bars.length === 0) return fetchError;
     if (!coords) {
       if (geoStatus === 'locating') return 'Acquiring GPS signal...';
       if (geoError) return geoError;
@@ -382,6 +475,7 @@ export default function App() {
     return `No ${label} found within ${(searchRadiusMeters / 1000).toFixed(1)} km`;
   }, [
     fetchError,
+    bars.length,
     coords,
     geoStatus,
     geoError,
@@ -404,6 +498,7 @@ export default function App() {
   };
 
   const handleManualRefresh = () => {
+    triggerHaptic(8);
     if (!coords) {
       startTracking();
       return;
@@ -416,235 +511,373 @@ export default function App() {
     setManualLockUntil(null);
   };
 
+  const lockVenue = (venue: BarPlace) => {
+    const now = Date.now();
+    setLockedVenueId(venue.id);
+    setManualLockUntil(now + MANUAL_LOCK_DURATION_MS);
+    setNowMs(now);
+    triggerHaptic(8);
+  };
+
   const handleCategoryChange = (nextCategory: VenueCategory) => {
+    triggerHaptic(8);
     clearManualLock();
     setCategory(nextCategory);
   };
 
   const handleToggleOpenOnly = () => {
+    triggerHaptic(8);
     clearManualLock();
     setOpenOnly((prev) => !prev);
+  };
+
+  const handleToggleTheme = () => {
+    triggerHaptic(8);
+    setTheme((prev) => (prev === 'light' ? 'night' : 'light'));
   };
 
   const handlePrevBar = () => {
     if (displayedBars.length <= 1) return;
     const prevIdx = (activeIndex - 1 + displayedBars.length) % displayedBars.length;
     const chosen = displayedBars[prevIdx];
-    if (!chosen) return;
-    const now = Date.now();
-    setLockedVenueId(chosen.id);
-    setManualLockUntil(now + MANUAL_LOCK_DURATION_MS);
-    setNowMs(now);
+    if (chosen) lockVenue(chosen);
   };
 
   const handleNextBar = () => {
     if (displayedBars.length <= 1) return;
     const nextIdx = (activeIndex + 1) % displayedBars.length;
     const chosen = displayedBars[nextIdx];
-    if (!chosen) return;
-    const now = Date.now();
-    setLockedVenueId(chosen.id);
-    setManualLockUntil(now + MANUAL_LOCK_DURATION_MS);
-    setNowMs(now);
+    if (chosen) lockVenue(chosen);
   };
 
   const mapsHref = targetBar
     ? getMapsUrl(targetBar.lat, targetBar.lon, targetBar.name)
     : undefined;
 
+  const handleShareTarget = async () => {
+    if (!targetBar || !mapsHref) return;
+    triggerHaptic(8);
+    const shareText = `${targetBar.name}${targetBar.address ? ` (${targetBar.address})` : ''} — ${Math.round(targetBar.distanceMeters)} m away`;
+
+    if (typeof navigator !== 'undefined' && typeof navigator.share === 'function') {
+      try {
+        await navigator.share({
+          title: targetBar.name,
+          text: shareText,
+          url: mapsHref,
+        });
+        return;
+      } catch {
+        // User cancelled or share failed; fall back to clipboard below
+      }
+    }
+
+    if (typeof navigator !== 'undefined' && navigator.clipboard) {
+      try {
+        await navigator.clipboard.writeText(`${shareText}\n${mapsHref}`);
+        setCopiedShare(true);
+        window.setTimeout(() => setCopiedShare(false), 1800);
+      } catch {
+        // Ignore clipboard errors
+      }
+    }
+  };
+
   return (
-    <div className="relative flex h-[100dvh] w-full justify-center overflow-hidden bg-[#111317] sm:bg-[#E6E6E3] text-[#111317]">
+    <div
+      className={`relative flex h-[100dvh] w-full justify-center overflow-hidden transition-colors ${
+        isNight
+          ? 'bg-[#090A0D] sm:bg-[#0D0F14] text-[#F3F3F1]'
+          : 'bg-[#111317] sm:bg-[#E6E6E3] text-[#111317]'
+      }`}
+    >
       {!hasStarted && (
         <OnboardingGate
           onStartCompass={handleStartCompass}
           onStartDemo={handleStartDemo}
           compassDenied={compassPermission === 'denied'}
+          theme={theme}
         />
       )}
 
-      <div className="relative z-10 flex h-full w-full max-w-md flex-col justify-between overflow-hidden bg-[#111317]">
-        {/* Light off-white main sheet with curved bottom edge over dark bottom dock */}
-        <div className="flex flex-1 min-h-0 flex-col justify-between gap-2.5 overflow-hidden rounded-b-[28px] bg-[#F3F3F1] px-4 pb-3 safe-pt">
-        {/* Clean Header + Pill Category Filter */}
-        <header className="relative z-20 flex shrink-0 flex-col gap-2.5">
-          <div className="flex items-center justify-between gap-2">
-            <div className="min-w-0">
-              <h1 className="text-[22px] font-semibold tracking-tight text-[#111317] leading-tight">
-                Bar Compass
-              </h1>
-              <div className="mt-0.5 flex items-center gap-1.5 font-mono text-[11px] text-[#6E7178] tabular-nums">
-                <span
-                  className={`h-1.5 w-1.5 shrink-0 rounded-full ${
-                    demoEnabled
-                      ? 'bg-[#FF3B30]'
-                      : geoStatus === 'active'
-                        ? 'bg-[#111317]'
-                        : geoStatus === 'denied' || geoStatus === 'error'
-                          ? 'bg-[#FF3B30]'
-                          : 'bg-[#B8BAC0]'
+      <div
+        className={`relative z-10 flex h-full w-full max-w-md flex-col justify-between overflow-hidden ${
+          isNight ? 'bg-[#090A0D]' : 'bg-[#111317]'
+        }`}
+      >
+        {/* Main sheet with curved bottom edge over dark bottom dock */}
+        <div
+          className={`flex flex-1 min-h-0 flex-col justify-between gap-2.5 overflow-hidden rounded-b-[28px] px-4 pb-3 safe-pt transition-colors ${
+            isNight ? 'bg-[#111317] text-[#F3F3F1]' : 'bg-[#F3F3F1] text-[#111317]'
+          }`}
+        >
+          {/* Clean Header + Pill Category Filter */}
+          <header className="relative z-20 flex shrink-0 flex-col gap-2.5">
+            <div className="flex items-center justify-between gap-2">
+              <div className="min-w-0">
+                <h1
+                  className={`text-[22px] font-semibold tracking-tight leading-tight ${
+                    isNight ? 'text-[#F3F3F1]' : 'text-[#111317]'
                   }`}
-                />
-                <span className="truncate">
-                  {demoEnabled
-                    ? `Demo · ${Math.round(demoHeading)}°`
-                    : geoStatus === 'active'
-                      ? `GPS ±${Math.round(coords?.accuracy ?? 0)}m · ${(searchRadiusMeters / 1000).toFixed(1)} km`
-                      : geoStatus === 'locating'
-                        ? 'Locating GPS'
-                        : 'GPS inactive'}
-                  {lastCheckedAt ? ` · Checked ${formatCheckTime(lastCheckedAt)}` : ''}
-                </span>
+                >
+                  Bar Compass
+                </h1>
+                <div
+                  className={`mt-0.5 flex items-center gap-1.5 font-mono text-[11px] tabular-nums ${
+                    isNight ? 'text-[#8E929B]' : 'text-[#6E7178]'
+                  }`}
+                >
+                  <span
+                    className={`h-1.5 w-1.5 shrink-0 rounded-full ${
+                      demoEnabled
+                        ? 'bg-[#FF3B30]'
+                        : geoStatus === 'active'
+                          ? isNight
+                            ? 'bg-emerald-400'
+                            : 'bg-[#111317]'
+                          : geoStatus === 'denied' || geoStatus === 'error'
+                            ? 'bg-[#FF3B30]'
+                            : 'bg-[#B8BAC0]'
+                    }`}
+                  />
+                  <span className="truncate">
+                    {demoEnabled
+                      ? `Demo · ${Math.round(demoHeading)}°`
+                      : geoStatus === 'active'
+                        ? `GPS ±${Math.round(coords?.accuracy ?? 0)}m · ${(searchRadiusMeters / 1000).toFixed(1)} km`
+                        : geoStatus === 'locating'
+                          ? 'Locating GPS'
+                          : 'GPS inactive'}
+                    {isFromCache ? ' · Cached' : ''}
+                    {lastCheckedAt ? ` · ${formatCheckTime(lastCheckedAt)}` : ''}
+                  </span>
+                </div>
+              </div>
+
+              <div className="flex items-center gap-1.5 shrink-0">
+                <button
+                  type="button"
+                  onClick={handleToggleTheme}
+                  aria-label={isNight ? 'Switch to light mode' : 'Switch to night mode'}
+                  title={isNight ? 'Daylight mode' : 'Night mode'}
+                  className={`flex h-9 w-9 items-center justify-center rounded-full border transition-colors cursor-pointer ${
+                    isNight
+                      ? 'border-white/10 bg-[#1A1D24] text-[#F3F3F1] hover:bg-[#232730]'
+                      : 'border-black/[0.06] bg-white text-[#111317] hover:bg-[#EAEAE6]'
+                  }`}
+                >
+                  {isNight ? (
+                    <Sun className="h-3.5 w-3.5 stroke-[2]" />
+                  ) : (
+                    <Moon className="h-3.5 w-3.5 stroke-[2]" />
+                  )}
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setDebugOpen(true)}
+                  aria-label="Open demo and debug drawer"
+                  className={`inline-flex h-9 items-center gap-1.5 rounded-full border px-3 text-xs font-medium transition-colors cursor-pointer ${
+                    demoEnabled
+                      ? isNight
+                        ? 'border-[#FF3B30] bg-[#FF3B30] text-white'
+                        : 'border-[#111317] bg-[#111317] text-white'
+                      : isNight
+                        ? 'border-white/10 bg-[#1A1D24] text-[#F3F3F1] hover:bg-[#232730]'
+                        : 'border-black/[0.06] bg-white text-[#111317] hover:bg-[#EAEAE6]'
+                  }`}
+                >
+                  <SlidersHorizontal className="h-3.5 w-3.5 stroke-[2]" />
+                  <span>Demo</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={handleManualRefresh}
+                  disabled={isLoading}
+                  aria-label="Refresh nearby venues"
+                  className={`flex h-9 w-9 items-center justify-center rounded-full border transition-colors disabled:opacity-40 cursor-pointer ${
+                    isNight
+                      ? 'border-white/10 bg-[#1A1D24] text-[#F3F3F1] hover:bg-[#232730]'
+                      : 'border-black/[0.06] bg-white text-[#111317] hover:bg-[#EAEAE6]'
+                  }`}
+                >
+                  <RefreshCw
+                    className={`h-3.5 w-3.5 stroke-[2] ${isLoading ? 'animate-spin' : ''}`}
+                  />
+                </button>
               </div>
             </div>
 
-            <div className="flex items-center gap-1.5 shrink-0">
-              <button
-                type="button"
-                onClick={() => setDebugOpen(true)}
-                aria-label="Open demo and debug drawer"
-                className={`inline-flex h-9 items-center gap-1.5 rounded-full border px-3 text-xs font-medium transition-colors cursor-pointer ${
-                  demoEnabled
-                    ? 'border-[#111317] bg-[#111317] text-white'
-                    : 'border-black/[0.06] bg-white text-[#111317] hover:bg-[#EAEAE6]'
+            {/* 3-Way Pill Filter */}
+            <div
+              role="tablist"
+              aria-label="Venue category filter"
+              className="grid grid-cols-3 gap-2"
+            >
+              {CATEGORY_TABS.map((tab) => {
+                const isActive = category === tab.id;
+                return (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    role="tab"
+                    aria-selected={isActive}
+                    onClick={() => handleCategoryChange(tab.id)}
+                    className={`rounded-full py-2 px-2 text-center text-xs transition-colors cursor-pointer ${
+                      isActive
+                        ? isNight
+                          ? 'bg-[#F3F3F1] font-semibold text-[#111317]'
+                          : 'bg-[#111317] font-semibold text-white'
+                        : isNight
+                          ? 'border border-white/[0.08] bg-[#171A21] font-medium text-[#9CA0A8] hover:text-[#F3F3F1]'
+                          : 'border border-black/[0.06] bg-white font-medium text-[#555860] hover:text-[#111317]'
+                    }`}
+                  >
+                    {tab.label}
+                  </button>
+                );
+              })}
+            </div>
+          </header>
+
+          {/* Center Geometric Compass */}
+          <main className="relative z-10 flex flex-1 items-center justify-center min-h-0 overflow-hidden">
+            <CompassDial
+              bearingDegrees={targetBar?.bearingDegrees ?? null}
+              headingDegrees={heading}
+              distanceMeters={targetBar?.distanceMeters ?? null}
+              hasTarget={targetBar !== null}
+              isLoading={isLoading}
+              hasSensorHeading={heading !== null}
+              needsCalibration={needsCalibration}
+              theme={theme}
+            />
+          </main>
+
+          {/* Venue Readout Card */}
+          <section className="relative z-20 flex shrink-0 flex-col gap-2">
+            <BarInfoCard
+              bar={targetBar}
+              currentIndex={activeIndex}
+              totalDisplayed={displayedBars.length}
+              totalAvailable={matchingBars.length}
+              onPrev={handlePrevBar}
+              onNext={handleNextBar}
+              onOpenList={() => setListOpen(true)}
+              isManualLocked={hasValidManualLock}
+              lockRemainingSeconds={lockRemainingSeconds}
+              onResetAuto={clearManualLock}
+              isLoading={isLoading}
+              emptyMessage={emptyMessage}
+              searchRadiusMeters={searchRadiusMeters}
+              theme={theme}
+              nowMs={nowMs}
+            />
+
+            {geoError && !demoEnabled && (
+              <div
+                className={`rounded-2xl border border-[#FF3B30] px-3.5 py-2 text-center text-xs ${
+                  isNight ? 'bg-[#171A21] text-[#F3F3F1]' : 'bg-white text-[#111317]'
                 }`}
               >
-                <SlidersHorizontal className="h-3.5 w-3.5 stroke-[2]" />
-                <span>Demo</span>
-              </button>
+                {geoError}
+              </div>
+            )}
+          </section>
+        </div>
 
-              <button
-                type="button"
-                onClick={handleManualRefresh}
-                disabled={isLoading}
-                aria-label="Refresh nearby venues"
-                className="flex h-9 w-9 items-center justify-center rounded-full border border-black/[0.06] bg-white text-[#111317] transition-colors hover:bg-[#EAEAE6] disabled:opacity-40 cursor-pointer"
-              >
-                <RefreshCw
-                  className={`h-3.5 w-3.5 stroke-[2] ${
-                    isLoading ? 'animate-spin text-[#111317]' : ''
-                  }`}
-                />
-              </button>
-            </div>
-          </div>
-
-          {/* 3-Way Pill Filter (matches reference pill tabs) */}
-          <div
-            role="tablist"
-            aria-label="Venue category filter"
-            className="grid grid-cols-3 gap-2"
-          >
-            {CATEGORY_TABS.map((tab) => {
-              const isActive = category === tab.id;
-              return (
-                <button
-                  key={tab.id}
-                  type="button"
-                  role="tab"
-                  aria-selected={isActive}
-                  onClick={() => handleCategoryChange(tab.id)}
-                  className={`rounded-full py-2 px-2 text-center text-xs transition-colors cursor-pointer ${
-                    isActive
-                      ? 'bg-[#111317] font-semibold text-white'
-                      : 'border border-black/[0.06] bg-white font-medium text-[#555860] hover:text-[#111317]'
-                  }`}
-                >
-                  {tab.label}
-                </button>
-              );
-            })}
-          </div>
-        </header>
-
-        {/* Center Geometric Compass */}
-        <main className="relative z-10 flex flex-1 items-center justify-center min-h-0 overflow-hidden">
-          <CompassDial
-            bearingDegrees={targetBar?.bearingDegrees ?? null}
-            headingDegrees={heading}
-            hasTarget={targetBar !== null}
-            isLoading={isLoading}
-            hasSensorHeading={heading !== null}
-          />
-        </main>
-
-        {/* Venue Readout Card */}
-        <section className="relative z-20 flex shrink-0 flex-col gap-2">
-          <BarInfoCard
-            bar={targetBar}
-            currentIndex={activeIndex}
-            totalDisplayed={displayedBars.length}
-            onPrev={handlePrevBar}
-            onNext={handleNextBar}
-            isManualLocked={hasValidManualLock}
-            lockRemainingSeconds={lockRemainingSeconds}
-            onResetAuto={clearManualLock}
-            isLoading={isLoading}
-            emptyMessage={emptyMessage}
-            searchRadiusMeters={searchRadiusMeters}
-          />
-
-          {geoError && !demoEnabled && (
-            <div className="rounded-2xl border border-[#FF3B30] bg-white px-3.5 py-2 text-center text-xs text-[#111317]">
-              {geoError}
-            </div>
-          )}
-        </section>
-      </div>
-
-      {/* Curved Dark Bottom Dock */}
-      <footer className="relative z-20 flex shrink-0 items-center justify-between gap-2.5 bg-[#111317] px-4 pt-3 safe-pb">
-        {/* Tactile Open Only Toggle */}
-        <button
-          type="button"
-          role="switch"
-          aria-checked={openOnly}
-          onClick={handleToggleOpenOnly}
-          className="min-w-0 flex-1 flex items-center justify-between rounded-full bg-[#1D2026] px-4 py-2.5 transition-colors hover:bg-[#272B33] cursor-pointer"
-        >
-          <div className="text-left min-w-0">
-            <div className="text-xs font-semibold text-white">
-              Open Only
-            </div>
-            <div className="font-mono text-[11px] text-[#8E929B] truncate tabular-nums">
-              {openOnly
-                ? `${openCategoryBars.length} open nearby`
-                : `${categoryBars.length} total nearby`}
-            </div>
-          </div>
-
-          <span
-            className={`relative ml-2.5 h-6 w-11 shrink-0 rounded-full transition-colors ${
-              openOnly ? 'bg-[#FF3B30]' : 'bg-[#363A44]'
-            }`}
-          >
-            <span
-              className={`absolute top-0.5 left-0.5 h-5 w-5 rounded-full bg-white transition-transform ${
-                openOnly ? 'translate-x-5' : 'translate-x-0'
-              }`}
-            />
-          </span>
-        </button>
-
-        {/* High-Contrast White Pill Maps CTA */}
-        <a
-          href={mapsHref ?? '#'}
-          target="_blank"
-          rel="noopener noreferrer"
-          aria-disabled={!mapsHref}
-          onClick={(e) => {
-            if (!mapsHref) e.preventDefault();
-          }}
-          className={`shrink-0 inline-flex items-center justify-center gap-1.5 rounded-full px-5 py-3 text-sm font-semibold transition-colors ${
-            mapsHref
-              ? 'bg-white text-[#111317] hover:bg-[#EAEAE6]'
-              : 'bg-[#1D2026] text-[#555963] pointer-events-none'
+        {/* Curved Dark Bottom Dock */}
+        <footer
+          className={`relative z-20 flex shrink-0 items-center justify-between gap-2 px-4 pt-3 safe-pb ${
+            isNight ? 'bg-[#090A0D]' : 'bg-[#111317]'
           }`}
         >
-          <span>Maps</span>
-          <ArrowUpRight className="h-4 w-4 stroke-[2]" />
-        </a>
-      </footer>
+          {/* Tactile Open Only Toggle */}
+          <button
+            type="button"
+            role="switch"
+            aria-checked={openOnly}
+            onClick={handleToggleOpenOnly}
+            className="min-w-0 flex-1 flex items-center justify-between rounded-full bg-[#1D2026] px-4 py-2.5 transition-colors hover:bg-[#272B33] cursor-pointer"
+          >
+            <div className="text-left min-w-0">
+              <div className="text-xs font-semibold text-white">Open Only</div>
+              <div className="font-mono text-[11px] text-[#8E929B] truncate tabular-nums">
+                {openOnly
+                  ? `${openCategoryBars.length} open nearby`
+                  : `${categoryBars.length} total nearby`}
+              </div>
+            </div>
+
+            <span
+              className={`relative ml-2.5 h-6 w-11 shrink-0 rounded-full transition-colors ${
+                openOnly ? 'bg-[#FF3B30]' : 'bg-[#363A44]'
+              }`}
+            >
+              <span
+                className={`absolute top-0.5 left-0.5 h-5 w-5 rounded-full bg-white transition-transform ${
+                  openOnly ? 'translate-x-5' : 'translate-x-0'
+                }`}
+              />
+            </span>
+          </button>
+
+          {/* Share / Copy Spot */}
+          <button
+            type="button"
+            onClick={() => void handleShareTarget()}
+            disabled={!mapsHref}
+            aria-label={copiedShare ? 'Venue link copied' : 'Share venue location'}
+            title={copiedShare ? 'Copied!' : 'Share spot'}
+            className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-full transition-colors cursor-pointer ${
+              mapsHref
+                ? copiedShare
+                  ? 'bg-emerald-500 text-white'
+                  : 'bg-[#1D2026] text-white hover:bg-[#272B33]'
+                : 'bg-[#1D2026] text-[#555963] pointer-events-none'
+            }`}
+          >
+            {copiedShare ? (
+              <Check className="h-4 w-4 stroke-[2.25]" />
+            ) : (
+              <Share2 className="h-4 w-4 stroke-[2]" />
+            )}
+          </button>
+
+          {/* High-Contrast White Pill Maps CTA */}
+          <a
+            href={mapsHref ?? '#'}
+            target="_blank"
+            rel="noopener noreferrer"
+            aria-disabled={!mapsHref}
+            onClick={(e) => {
+              if (!mapsHref) e.preventDefault();
+            }}
+            className={`shrink-0 inline-flex items-center justify-center gap-1.5 rounded-full px-5 py-3 text-sm font-semibold transition-colors ${
+              mapsHref
+                ? 'bg-white text-[#111317] hover:bg-[#EAEAE6]'
+                : 'bg-[#1D2026] text-[#555963] pointer-events-none'
+            }`}
+          >
+            <span>Maps</span>
+            <ArrowUpRight className="h-4 w-4 stroke-[2]" />
+          </a>
+        </footer>
       </div>
+
+      {/* Nearby Top 10 Quick-Pick List */}
+      <VenueListSheet
+        open={listOpen}
+        onClose={() => setListOpen(false)}
+        venues={matchingBars.slice(0, 10)}
+        activeId={targetBar?.id ?? null}
+        headingDegrees={heading}
+        onSelectVenue={lockVenue}
+        theme={theme}
+        categoryLabel={CATEGORY_LIST_TITLE[category]}
+        nowMs={nowMs}
+      />
 
       {/* Desktop Testing & Diagnostics Drawer */}
       <DebugDrawer
@@ -671,6 +904,8 @@ export default function App() {
         movedSinceFetchMeters={movedSinceFetchMeters}
         isManualLocked={hasValidManualLock}
         lockRemainingSeconds={lockRemainingSeconds}
+        theme={theme}
+        onToggleTheme={handleToggleTheme}
       />
     </div>
   );
