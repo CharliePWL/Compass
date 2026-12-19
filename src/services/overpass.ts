@@ -159,7 +159,7 @@ const NON_DANCE_BAR_RE =
   /\b(bodega|værtshus|vinstue|poolhall|sports?\s*bar|darts|flight\s*club|comedy\s*club|rum\s*club|gin\s*club|whisky\s*club|cigar\s*club|book\s*club|golf|chess|ale\s*house|hop\s*house|taproom|taphouse|brewery)\b/i;
 
 const DANCE_VENUE_NAME_RE =
-  /\b(nightclub|natklub|disco|diskotek|dance|dans|rave|techno|house\s*music|club\s*music|dj|karaoke|party|afterparty|music\s*club|social\s*club|cocktail\s*club)\b|bier\s*bar|kuhstall|shen\s*mao/i;
+  /\b(nightclub|natklub|disco|diskotek|dance|dans|rave|techno|house\s*music|club\s*music|dj|karaoke|party|afterparty|music\s*club|social\s*club|cocktail\s*club)\b|bier\s*bar|kuhstall|shen\s*mao|hornsleth|australian\s*bar|aussie\s*bar|zwei\s*grosse/i;
 
 const LATE_NIGHT_HOURS_RE = /\b(0[3-6]|2[7-9]):\d{2}|21:30\+|22:00\+|23:00\+/;
 
