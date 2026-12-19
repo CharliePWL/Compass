@@ -14,7 +14,7 @@ const FALLBACK_OVERPASS_ENDPOINTS = [
 ];
 const QLEVER_OSM_ENDPOINT = 'https://qlever.dev/api/osm-planet';
 
-const CACHE_STORAGE_KEY = 'bar-compass:venue-cache:v2';
+const CACHE_STORAGE_KEY = 'bar-compass:venue-cache:v3';
 const CACHE_SOFT_TTL_MS = 15 * 60 * 1000;
 const CACHE_OFFLINE_MAX_AGE_MS = 12 * 60 * 60 * 1000;
 const CACHE_MAX_ENTRIES = 6;
@@ -27,7 +27,6 @@ const SUPPORTED_AMENITY_VALUES = new Set([
   'pub',
   'biergarten',
   'nightclub',
-  'music_venue',
 ]);
 const SUPPORTED_SHOP_VALUES = new Set(['alcohol', 'convenience', 'kiosk', 'supermarket']);
 
@@ -36,7 +35,6 @@ const VENUE_TYPE_LABELS: Record<string, string> = {
   pub: 'Pub',
   biergarten: 'Beer Garden',
   nightclub: 'Nightclub',
-  music_venue: 'Music Venue',
   alcohol: 'Liquor Store',
   convenience: 'Convenience Store',
   kiosk: 'Kiosk',
@@ -96,8 +94,10 @@ interface QLeverBinding {
   brewery?: { value: string };
   microbrewery?: { value: string };
   dance?: { value: string };
-  liveMusic?: { value: string };
+  dancefloor?: { value: string };
   nightclubTag?: { value: string };
+  description?: { value: string };
+  musicGenre?: { value: string };
   wkt?: { value: string };
 }
 
@@ -124,9 +124,10 @@ interface BarClassificationInput {
   brewery?: string;
   microbrewery?: string;
   dance?: string;
-  liveMusic?: string;
+  dancefloor?: string;
   nightclubTag?: string;
-  openingHoursRaw?: string;
+  description?: string;
+  musicGenre?: string;
   realAle?: string;
   cask?: string;
 }
@@ -153,15 +154,13 @@ const EXPLICIT_BEER_RE =
   /\b(beer|bier|øl|oel|pub|brew|brewery|brewpub|taproom|taphouse|ale|stout|lager|ipa|pilsner|bodega|værtshus|kro)\b|ølbar|ølsnedker|beerbar/i;
 
 const DANCE_STUDIO_RE =
-  /\b(dansestudie|dance\s*studio|dance\s*school|danseskole|ballet|salsa\s*school|mambo\s*klub|ballroom|academy|danceworks|fitness|zumba|pilates)\b/i;
+  /\b(dansestudie|dance\s*studio|dance\s*school|danseskole|ballet|salsa\s*school|mambo\s*klub|ballroom|academy|danceworks|fitness|zumba|pilates|choreography)\b/i;
 
-const NON_DANCE_BAR_RE =
-  /\b(bodega|værtshus|vinstue|poolhall|sports?\s*bar|darts|flight\s*club|comedy\s*club|rum\s*club|gin\s*club|whisky\s*club|cigar\s*club|book\s*club|golf|chess|ale\s*house|hop\s*house|taproom|taphouse|brewery)\b/i;
+const NON_DANCE_CLUB_RE =
+  /\b(comedy|jazz|strip\s*club|striptease|adult_entertainment|gentlemen'?s|cabaret|burlesque|redlight|darts|flight\s*club|poolhall|sports?\s*bar|rum\s*club|gin\s*club|whisky\s*club|cigar\s*club|book\s*club|golf|chess|bodega|værtshus|vinstue|ale\s*house|hop\s*house|taproom|taphouse|brewery)\b/i;
 
-const DANCE_VENUE_NAME_RE =
-  /\b(nightclub|natklub|disco|diskotek|dance|dans|rave|techno|house\s*music|club\s*music|dj|karaoke|party|afterparty|music\s*club|social\s*club|cocktail\s*club)\b|bier\s*bar|kuhstall|shen\s*mao|hornsleth|australian\s*bar|aussie\s*bar|zwei\s*grosse/i;
-
-const LATE_NIGHT_HOURS_RE = /\b(0[3-6]|2[7-9]):\d{2}|21:30\+|22:00\+|23:00\+/;
+const STRICT_DANCE_BAR_RE =
+  /\b(night\s*club|nightclub|natklub|disco|diskotek|discotheque|dance\s*bar|dance\s*club|dansebar|dansested|dancefloor|dance\s*floor|rave|techno)\b|bier\s*bar|kuhstall|shen\s*mao|hornsleth|australian\s*bar|aussie\s*bar|zwei\s*grosse/i;
 
 const NON_ALCOHOL_BAR_TYPES = new Set([
   'hookah',
@@ -276,31 +275,40 @@ function isDanceVenue(
   leisure: string | undefined,
   input: BarClassificationInput
 ): { isDance: boolean; danceLabel?: string } {
-  const searchText = [input.name, input.altName, input.website]
+  const searchText = [
+    input.name,
+    input.altName,
+    input.description,
+    input.musicGenre,
+    input.website,
+  ]
     .filter(Boolean)
     .join(' ');
 
   if (validAmenity === 'nightclub') {
-    if (/\bcomedy\s*club\b/i.test(searchText)) {
+    if (NON_DANCE_CLUB_RE.test(searchText)) {
       return { isDance: false };
     }
     return { isDance: true, danceLabel: 'Nightclub' };
-  }
-
-  if (validAmenity === 'music_venue') {
-    return { isDance: true, danceLabel: 'Music Venue' };
   }
 
   if (leisure === 'dance') {
     if (DANCE_STUDIO_RE.test(searchText)) {
       return { isDance: false };
     }
-    return { isDance: true, danceLabel: 'Dance Club' };
+    if (
+      isTruthyTag(input.dance) ||
+      /\b(club|venue|electronic|techno|bar|night|music|dj)\b/i.test(searchText)
+    ) {
+      return { isDance: true, danceLabel: 'Dance Club' };
+    }
+    return { isDance: false };
   }
 
   if (validAmenity === 'bar' || validAmenity === 'pub') {
     if (
       isTruthyTag(input.dance) ||
+      isTruthyTag(input.dancefloor) ||
       isTruthyTag(input.nightclubTag) ||
       DANCE_BAR_TYPES.has((input.barTag ?? '').toLowerCase())
     ) {
@@ -308,19 +316,11 @@ function isDanceVenue(
     }
 
     const isNonDanceSpot =
-      NON_DANCE_BAR_RE.test(searchText) ||
+      NON_DANCE_CLUB_RE.test(searchText) ||
       (input.barTag ?? '').toLowerCase() === 'sportsbar';
 
-    if (validAmenity === 'bar' && !isNonDanceSpot) {
-      if (isTruthyTag(input.liveMusic)) {
-        return { isDance: true, danceLabel: 'Dance Bar' };
-      }
-      if (LATE_NIGHT_HOURS_RE.test(input.openingHoursRaw ?? '')) {
-        return { isDance: true, danceLabel: 'Dance Bar' };
-      }
-      if (searchText && DANCE_VENUE_NAME_RE.test(searchText)) {
-        return { isDance: true, danceLabel: 'Dance Bar' };
-      }
+    if (validAmenity === 'bar' && !isNonDanceSpot && searchText && STRICT_DANCE_BAR_RE.test(searchText)) {
+      return { isDance: true, danceLabel: 'Dance Bar' };
     }
   }
 
@@ -470,7 +470,7 @@ function getTagFiltersForScope(scope: FetchScope): {
       return { amenities: ['bar', 'pub', 'biergarten'], shops: [], includeLeisureDance: false };
     case 'dance':
       return {
-        amenities: ['nightclub', 'music_venue', 'bar', 'pub'],
+        amenities: ['nightclub', 'bar'],
         shops: [],
         includeLeisureDance: true,
       };
@@ -483,7 +483,7 @@ function getTagFiltersForScope(scope: FetchScope): {
     case 'all':
     default:
       return {
-        amenities: ['bar', 'pub', 'biergarten', 'nightclub', 'music_venue'],
+        amenities: ['bar', 'pub', 'biergarten', 'nightclub'],
         shops: ['alcohol', 'convenience', 'kiosk', 'supermarket'],
         includeLeisureDance: true,
       };
@@ -560,7 +560,7 @@ function buildQLeverQuery(
 PREFIX osmkey: <https://www.openstreetmap.org/wiki/Key:>
 PREFIX geo: <http://www.opengis.net/ont/geosparql#>
 PREFIX geof: <http://www.opengis.net/def/function/geosparql/>
-SELECT ?osm ?name ?altName ?brand ?website ?amenity ?leisure ?shop ?oh ?street ?housenumber ?barTag ?cuisine ?drinkAlcohol ?drinkBeer ?drinkCraftBeer ?drinkDraftBeer ?drinkWine ?brewery ?microbrewery ?dance ?liveMusic ?nightclubTag ?wkt WHERE {
+SELECT ?osm ?name ?altName ?brand ?website ?amenity ?leisure ?shop ?oh ?street ?housenumber ?barTag ?cuisine ?drinkAlcohol ?drinkBeer ?drinkCraftBeer ?drinkDraftBeer ?drinkWine ?brewery ?microbrewery ?dance ?dancefloor ?nightclubTag ?description ?musicGenre ?wkt WHERE {
   ?osm geo:hasGeometry/geo:asWKT ?wkt .
   FILTER(geof:distance(?wkt, "POINT(${lon} ${lat})"^^geo:wktLiteral) <= ${radiusKm})
   ${filterClause}
@@ -581,8 +581,10 @@ SELECT ?osm ?name ?altName ?brand ?website ?amenity ?leisure ?shop ?oh ?street ?
   OPTIONAL { ?osm osmkey:brewery ?brewery . }
   OPTIONAL { ?osm osmkey:microbrewery ?microbrewery . }
   OPTIONAL { ?osm osmkey:dance ?dance . }
-  OPTIONAL { ?osm osmkey:live_music ?liveMusic . }
+  OPTIONAL { ?osm osmkey:dancefloor ?dancefloor . }
   OPTIONAL { ?osm osmkey:nightclub ?nightclubTag . }
+  OPTIONAL { ?osm osmkey:description ?description . }
+  OPTIONAL { ?osm osmkey:music_genre ?musicGenre . }
 }
 LIMIT ${limit}
 `.trim();
@@ -705,9 +707,10 @@ async function fetchFromOverpassEndpoint(
           brewery: tags.brewery,
           microbrewery: tags.microbrewery,
           dance: tags.dance,
-          liveMusic: tags.live_music,
+          dancefloor: tags.dancefloor,
           nightclubTag: tags.nightclub,
-          openingHoursRaw: tags.opening_hours,
+          description: tags.description ?? tags.note,
+          musicGenre: tags.music_genre ?? tags.music,
           realAle: tags.real_ale,
           cask: tags.cask,
         }
@@ -824,9 +827,10 @@ async function fetchFromQLever(
           brewery: row.brewery?.value,
           microbrewery: row.microbrewery?.value,
           dance: row.dance?.value,
-          liveMusic: row.liveMusic?.value,
+          dancefloor: row.dancefloor?.value,
           nightclubTag: row.nightclubTag?.value,
-          openingHoursRaw: row.oh?.value,
+          description: row.description?.value,
+          musicGenre: row.musicGenre?.value,
         }
       );
 
