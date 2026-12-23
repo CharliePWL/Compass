@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowUpRight,
   Check,
@@ -10,10 +10,8 @@ import {
 } from 'lucide-react';
 import { BarInfoCard } from './components/BarInfoCard';
 import { CompassDial } from './components/CompassDial';
-import { DebugDrawer } from './components/DebugDrawer';
 import { OnboardingGate } from './components/OnboardingGate';
 import { VenueListSheet } from './components/VenueListSheet';
-import { DEMO_PRESETS } from './constants/presets';
 import { useCompass } from './hooks/useCompass';
 import { useGeolocation } from './hooks/useGeolocation';
 import { useWakeLock } from './hooks/useWakeLock';
@@ -40,6 +38,29 @@ const REFETCH_INTERVAL_MS = 120_000;
 const RECHECK_INTERVAL_MS = 5_000;
 const MANUAL_LOCK_DURATION_MS = 60_000;
 const THEME_STORAGE_KEY = 'bar-compass:theme';
+
+const IS_TEST_HARNESS =
+  import.meta.env.DEV &&
+  typeof window !== 'undefined' &&
+  new URLSearchParams(window.location.search).get('test') === '1';
+
+const INITIAL_DEMO_ACTIVE =
+  IS_TEST_HARNESS &&
+  new URLSearchParams(window.location.search).get('demo') === '1';
+
+const DEFAULT_DEMO_COORDS: Coordinates = {
+  lat: 51.5136,
+  lon: -0.1365,
+  accuracy: 5,
+};
+
+const LazyDebugDrawer = import.meta.env.DEV
+  ? lazy(() =>
+      import('./components/DebugDrawer').then((m) => ({
+        default: m.DebugDrawer,
+      }))
+    )
+  : null;
 
 const CATEGORY_TABS: { id: VenueCategory; label: string }[] = [
   { id: 'bars', label: 'Bars / Pubs' },
@@ -79,7 +100,7 @@ function formatCheckTime(ts: number | null): string {
 }
 
 export default function App() {
-  const [hasStarted, setHasStarted] = useState(false);
+  const [hasStarted, setHasStarted] = useState(INITIAL_DEMO_ACTIVE);
   const [theme, setTheme] = useState<ThemeMode>(readInitialTheme);
   const [category, setCategory] = useState<VenueCategory>('bars');
   const [openOnly, setOpenOnly] = useState(true);
@@ -91,14 +112,10 @@ export default function App() {
   const [manualLockUntil, setManualLockUntil] = useState<number | null>(null);
   const [nowMs, setNowMs] = useState<number>(() => Date.now());
 
-  // Desktop Demo / Debug state
+  // Dev-only test harness state (tree-shaken in production builds)
   const [debugOpen, setDebugOpen] = useState(false);
-  const [demoEnabled, setDemoEnabled] = useState(false);
-  const [demoCoords, setDemoCoords] = useState<Coordinates>({
-    lat: DEMO_PRESETS[0].lat,
-    lon: DEMO_PRESETS[0].lon,
-    accuracy: 5,
-  });
+  const [demoEnabled, setDemoEnabled] = useState(INITIAL_DEMO_ACTIVE);
+  const [demoCoords, setDemoCoords] = useState<Coordinates>(DEFAULT_DEMO_COORDS);
   const [demoHeading, setDemoHeading] = useState(0);
 
   // Venues & Overpass fetch state
@@ -147,9 +164,11 @@ export default function App() {
     }
   }, [theme]);
 
+  const isDemoActive = IS_TEST_HARNESS && demoEnabled;
+
   const { coords, status: geoStatus, error: geoError, startTracking } =
     useGeolocation({
-      demoCoords: demoEnabled ? demoCoords : null,
+      demoCoords: isDemoActive ? demoCoords : null,
     });
 
   const {
@@ -159,7 +178,7 @@ export default function App() {
     permission: compassPermission,
     requestPermission,
   } = useCompass({
-    demoHeading: demoEnabled ? demoHeading : null,
+    demoHeading: isDemoActive ? demoHeading : null,
   });
 
   useEffect(() => {
@@ -502,20 +521,28 @@ export default function App() {
     searchRadiusMeters,
   ]);
 
+  const emptySubtext = useMemo(() => {
+    if (!coords && geoError && !isDemoActive) {
+      return 'Allow location access in browser or phone settings, then tap Refresh.';
+    }
+    if (!coords && geoStatus === 'locating') {
+      return 'Waiting for live coordinates from your device.';
+    }
+    return null;
+  }, [coords, geoError, isDemoActive, geoStatus]);
+
   const handleStartCompass = () => {
     void requestPermission();
     startTracking();
     setHasStarted(true);
   };
 
-  const handleStartDemo = () => {
-    setDemoEnabled(true);
-    setHasStarted(true);
-  };
-
   const handleManualRefresh = () => {
     triggerHaptic(8);
     if (!coords) {
+      if (compassPermission === 'idle') {
+        void requestPermission();
+      }
       startTracking();
       return;
     }
@@ -610,7 +637,6 @@ export default function App() {
       {!hasStarted && (
         <OnboardingGate
           onStartCompass={handleStartCompass}
-          onStartDemo={handleStartDemo}
           compassDenied={compassPermission === 'denied'}
           theme={theme}
         />
@@ -645,7 +671,7 @@ export default function App() {
                 >
                   <span
                     className={`h-1.5 w-1.5 shrink-0 rounded-full ${
-                      demoEnabled
+                      isDemoActive
                         ? 'bg-[#FF3B30]'
                         : geoStatus === 'active'
                           ? isNight
@@ -657,7 +683,7 @@ export default function App() {
                     }`}
                   />
                   <span className="truncate">
-                    {demoEnabled
+                    {isDemoActive
                       ? `Demo · ${Math.round(demoHeading)}°`
                       : geoStatus === 'active'
                         ? `GPS ±${Math.round(coords?.accuracy ?? 0)}m · ${(searchRadiusMeters / 1000).toFixed(1)} km`
@@ -689,23 +715,25 @@ export default function App() {
                   )}
                 </button>
 
-                <button
-                  type="button"
-                  onClick={() => setDebugOpen(true)}
-                  aria-label="Open demo and debug drawer"
-                  className={`inline-flex h-9 items-center gap-1.5 rounded-full border px-3 text-xs font-medium transition-colors cursor-pointer ${
-                    demoEnabled
-                      ? isNight
-                        ? 'border-[#FF3B30] bg-[#FF3B30] text-white'
-                        : 'border-[#111317] bg-[#111317] text-white'
-                      : isNight
-                        ? 'border-white/10 bg-[#1A1D24] text-[#F3F3F1] hover:bg-[#232730]'
-                        : 'border-black/[0.06] bg-white text-[#111317] hover:bg-[#EAEAE6]'
-                  }`}
-                >
-                  <SlidersHorizontal className="h-3.5 w-3.5 stroke-[2]" />
-                  <span>Demo</span>
-                </button>
+                {IS_TEST_HARNESS && (
+                  <button
+                    type="button"
+                    onClick={() => setDebugOpen(true)}
+                    aria-label="Open test and diagnostics drawer"
+                    className={`inline-flex h-9 items-center gap-1.5 rounded-full border px-3 text-xs font-medium transition-colors cursor-pointer ${
+                      isDemoActive
+                        ? isNight
+                          ? 'border-[#FF3B30] bg-[#FF3B30] text-white'
+                          : 'border-[#111317] bg-[#111317] text-white'
+                        : isNight
+                          ? 'border-white/10 bg-[#1A1D24] text-[#F3F3F1] hover:bg-[#232730]'
+                          : 'border-black/[0.06] bg-white text-[#111317] hover:bg-[#EAEAE6]'
+                    }`}
+                  >
+                    <SlidersHorizontal className="h-3.5 w-3.5 stroke-[2]" />
+                    <span>Test</span>
+                  </button>
+                )}
 
                 <button
                   type="button"
@@ -787,12 +815,13 @@ export default function App() {
               onResetAuto={clearManualLock}
               isLoading={isLoading}
               emptyMessage={emptyMessage}
+              emptySubtext={emptySubtext}
               searchRadiusMeters={searchRadiusMeters}
               theme={theme}
               nowMs={nowMs}
             />
 
-            {geoError && !demoEnabled && (
+            {geoError && !isDemoActive && targetBar !== null && (
               <div
                 className={`rounded-2xl border border-[#FF3B30] px-3.5 py-2 text-center text-xs ${
                   isNight ? 'bg-[#171A21] text-[#F3F3F1]' : 'bg-white text-[#111317]'
@@ -896,34 +925,38 @@ export default function App() {
         nowMs={nowMs}
       />
 
-      {/* Desktop Testing & Diagnostics Drawer */}
-      <DebugDrawer
-        open={debugOpen}
-        onClose={() => setDebugOpen(false)}
-        demoEnabled={demoEnabled}
-        onToggleDemo={setDemoEnabled}
-        demoCoords={demoCoords}
-        onChangeDemoCoords={(next) => {
-          setDemoCoords(next);
-        }}
-        demoHeading={demoHeading}
-        onChangeDemoHeading={setDemoHeading}
-        liveCoords={coords}
-        activeHeading={heading}
-        compassSource={compassSource}
-        targetBar={targetBar}
-        searchRadiusMeters={searchRadiusMeters}
-        totalFetched={bars.length}
-        categoryCount={categoryBars.length}
-        openCount={openCategoryBars.length}
-        lastCheckedAt={lastCheckedAt}
-        lastFetchedAt={lastFetchedAt}
-        movedSinceFetchMeters={movedSinceFetchMeters}
-        isManualLocked={hasValidManualLock}
-        lockRemainingSeconds={lockRemainingSeconds}
-        theme={theme}
-        onToggleTheme={handleToggleTheme}
-      />
+      {/* Dev-only Testing & Diagnostics Drawer */}
+      {IS_TEST_HARNESS && LazyDebugDrawer && (
+        <Suspense fallback={null}>
+          <LazyDebugDrawer
+            open={debugOpen}
+            onClose={() => setDebugOpen(false)}
+            demoEnabled={demoEnabled}
+            onToggleDemo={setDemoEnabled}
+            demoCoords={demoCoords}
+            onChangeDemoCoords={(next) => {
+              setDemoCoords(next);
+            }}
+            demoHeading={demoHeading}
+            onChangeDemoHeading={setDemoHeading}
+            liveCoords={coords}
+            activeHeading={heading}
+            compassSource={compassSource}
+            targetBar={targetBar}
+            searchRadiusMeters={searchRadiusMeters}
+            totalFetched={bars.length}
+            categoryCount={categoryBars.length}
+            openCount={openCategoryBars.length}
+            lastCheckedAt={lastCheckedAt}
+            lastFetchedAt={lastFetchedAt}
+            movedSinceFetchMeters={movedSinceFetchMeters}
+            isManualLocked={hasValidManualLock}
+            lockRemainingSeconds={lockRemainingSeconds}
+            theme={theme}
+            onToggleTheme={handleToggleTheme}
+          />
+        </Suspense>
+      )}
     </div>
   );
 }

@@ -2,14 +2,12 @@ import type { ThemeMode } from '../types';
 
 interface OnboardingGateProps {
   onStartCompass: () => void;
-  onStartDemo: () => void;
   compassDenied: boolean;
   theme: ThemeMode;
 }
 
 export function OnboardingGate({
   onStartCompass,
-  onStartDemo,
   compassDenied,
   theme,
 }: OnboardingGateProps) {
@@ -89,7 +87,7 @@ export function OnboardingGate({
               }`}
             >
               Compass access was denied on iOS. Enable Motion &amp; Orientation Access in
-              Safari settings, or use Demo Mode below.
+              Safari settings and tap Start Compass to retry.
             </div>
           )}
         </div>
@@ -107,14 +105,6 @@ export function OnboardingGate({
           className="w-full rounded-full bg-white px-6 py-3.5 text-sm font-semibold text-[#111317] transition-colors hover:bg-[#EAEAE6] cursor-pointer"
         >
           Start Compass
-        </button>
-
-        <button
-          type="button"
-          onClick={onStartDemo}
-          className="w-full rounded-full border border-white/15 bg-[#1D2026] px-4 py-3 text-sm font-medium text-white transition-colors hover:bg-[#272B33] cursor-pointer"
-        >
-          Demo Mode
         </button>
       </div>
     </div>

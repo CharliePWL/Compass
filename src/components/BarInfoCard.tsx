@@ -15,6 +15,7 @@ interface BarInfoCardProps {
   onResetAuto: () => void;
   isLoading: boolean;
   emptyMessage: string | null;
+  emptySubtext?: string | null;
   searchRadiusMeters: number;
   theme: ThemeMode;
   nowMs: number;
@@ -78,6 +79,7 @@ export function BarInfoCard({
   onResetAuto,
   isLoading,
   emptyMessage,
+  emptySubtext,
   searchRadiusMeters,
   theme,
   nowMs,
@@ -106,7 +108,7 @@ export function BarInfoCard({
           <p className={`text-xs ${isNight ? 'text-[#8E929B]' : 'text-[#6E7178]'}`}>
             {isLoading
               ? 'Checking OpenStreetMap venues and hours'
-              : 'Try turning off Open Only or switching category'}
+              : emptySubtext ?? 'Try turning off Open Only or switching category'}
           </p>
         </div>
       </div>

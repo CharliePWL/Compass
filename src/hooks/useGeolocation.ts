@@ -44,10 +44,10 @@ export function useGeolocation({ demoCoords }: UseGeolocationOptions) {
       (err) => {
         if (err.code === err.PERMISSION_DENIED) {
           setLiveStatus('denied');
-          setError('Location permission denied. Enable GPS or use Demo Mode.');
+          setError('Location permission denied. Enable GPS access and retry.');
         } else if (err.code === err.POSITION_UNAVAILABLE) {
           setLiveStatus('error');
-          setError('Location unavailable. Try moving outdoors or use Demo Mode.');
+          setError('Location unavailable. Try moving outdoors.');
         } else {
           setLiveStatus('error');
           setError('Timed out waiting for GPS signal.');
